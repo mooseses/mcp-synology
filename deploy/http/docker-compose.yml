@@ -1,0 +1,66 @@
+# mcp-synology behind its own Tailscale node, for claude.ai custom connectors.
+#
+# The sidecar joins the tailnet as the node "synology-mcp" (synology-mcp.<tailnet>.ts.net) and
+# serves Funnel on port 443, which claude.ai requires. The MCP server shares the sidecar's
+# network namespace, so Funnel reaches it on 127.0.0.1:8767. The mail connectors use 8766 on
+# their own nodes and are not affected.
+#
+#   cd deploy/http
+#   sudo docker compose -p synology-mcp up -d --build
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    container_name: synology-mcp-tailscale
+    hostname: synology-mcp
+    restart: unless-stopped
+    # Only the auth key; kept apart from .env so the MCP server never sees it.
+    env_file: tailscale.env
+    environment:
+      TS_HOSTNAME: synology-mcp
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_AUTH_ONCE: "true"
+    volumes:
+      - synology-mcp-tailscale-state:/var/lib/tailscale
+      - ./tailscale/serve.json:/config/serve.json:ro
+    # Local access from the NAS only (health checks, curl). A port can only be published on
+    # the container that owns the network.
+    ports:
+      - "127.0.0.1:8767:8767"
+    mem_limit: 128m
+
+  synology-mcp:
+    build:
+      context: ../..
+      dockerfile: deploy/http/Dockerfile
+    image: synology-mcp:latest
+    container_name: synology-mcp
+    restart: unless-stopped
+    env_file: .env
+    # The owner of ./data, so the sign-in state is writable.
+    user: "${PUID:-1026}:${PGID:-100}"
+    network_mode: service:tailscale
+    depends_on:
+      - tailscale
+    volumes:
+      - ./data:/app/data
+      - ./config.yaml:/app/config/config.yaml:ro
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    mem_limit: 256m
+    pids_limit: 64
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ.get('LISTEN_PORT', '8767') + '/healthz', timeout=5)"]
+      interval: 60s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+
+volumes:
+  synology-mcp-tailscale-state:

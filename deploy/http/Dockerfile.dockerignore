@@ -1,0 +1,9 @@
+# Only what the image needs: the package and its lock. Secrets and state stay out.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!src/
+**/__pycache__/
+**/*.pyc

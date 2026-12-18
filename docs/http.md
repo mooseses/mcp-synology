@@ -1,0 +1,76 @@
+# Serving over HTTP for a remote connector
+
+This document describes how mcp-synology is deployed as a remote MCP connector: a Docker container, a Tailscale sidecar that publishes the server through Funnel, and an owner sign-in page in front of every tool. The stdio transport for local clients remains unchanged.
+
+## 1. What the HTTP transport provides
+
+- `mcp-synology serve --transport http`, which serves streamable HTTP at `/mcp` (stateless, JSON replies) together with a liveness route at `/healthz`.
+- An OAuth 2.1 sign-in layer for a single owner, which comprises dynamic client registration restricted to the Claude callback addresses (and loopback addresses for local testing), PKCE, an owner passphrase stored only as an scrypt hash, tokens bound to the `/mcp` resource and kept on disk only as SHA-256 hashes, rotating refresh tokens with reuse detection, a lockout after repeated wrong passphrases, and an audit log.
+- A Host check that answers 421 to any request addressed to a name other than the public host or localhost.
+- `mcp-synology hash-password`, which produces the value of `OWNER_PASSWORD_HASH`.
+- Conservative defaults for remote use: `delete_files`, `restore_from_recycle_bin`, `upload_file` and `download_file` are withheld over HTTP whatever the configuration permits, and the shipped `config.yaml` grants File Station at the `read` level. The server instructions tell Claude which tools are withheld, therefore Claude reports such a tool as disabled by the owner rather than as unsupported.
+- `deploy/http/`: a Dockerfile, a Compose file with the Tailscale sidecar, the Funnel entry (`tailscale/serve.json`, port 8767), `env.example`, `tailscale.env.example` and `config.yaml`.
+
+## 2. A dedicated DSM account with the least privilege
+
+The server signs in to DSM with its own account, rather than with the account of the owner, in order that DSM itself, in addition to the server, limits the reach of the connector.
+
+1. In DSM, open **Control Panel > User & Group > Create** and create a user such as `mcp-files` with a long random password. The user belongs to the `users` group only, never to `administrators`.
+2. In the **Assign shared folders permissions** step, grant **Read only** on each shared folder that Claude should be able to browse, and **No access** on all remaining folders. A later move to `permission: write` additionally requires **Read/Write** on the folders concerned.
+3. In the **Assign application permissions** step, allow **File Station** and deny every other application, including SMB, AFP, FTP, rsync and the DSM desktop.
+4. Two-factor authentication is preferably left disabled for this account, since the password never leaves the container; where 2FA is required, `SYNOLOGY_DEVICE_ID` carries the device token.
+
+## 3. Preparing the folder on the Docker host
+
+The repository is cloned on the Docker host, since the image is built from the repository root, after which the following files are created in `deploy/http/`, beside `docker-compose.yml`:
+
+```
+cd mcp-synology/deploy/http
+cp env.example .env && chmod 600 .env
+cp tailscale.env.example tailscale.env && chmod 600 tailscale.env
+mkdir -p data
+```
+
+- **`.env`** receives the DSM connection (`SYNOLOGY_HOST` as the LAN address of the DSM machine, `SYNOLOGY_PORT=5001`, `SYNOLOGY_HTTPS=true`, `SYNOLOGY_USERNAME`, `SYNOLOGY_PASSWORD`), the public name (`OAUTH_ISSUER_URL=https://synology-mcp.<tailnet>.ts.net` and `PUBLIC_HOSTS=synology-mcp.<tailnet>.ts.net`) and `OWNER_PASSWORD_HASH`.
+- **`tailscale.env`** receives a one-time, non-ephemeral auth key (`TS_AUTHKEY`) from the Tailscale admin console. The new node also requires the Funnel attribute in the tailnet policy.
+- **`config.yaml`** sets the modules and their permission levels. Since DSM usually presents a self-signed certificate, the fingerprint of this certificate is entered as `connection.tls_fingerprint`; `docs/https.md` gives the command that prints the fingerprint on the NAS.
+- **`data/`** keeps the sign-in state and the audit log. The folder must be writable by the user that the container runs as (`PUID:PGID` in the environment, 1026:100 by default), for example with `sudo chown 1026:100 data`.
+
+The passphrase hash is produced once the image exists, and the output line is copied into `OWNER_PASSWORD_HASH`:
+
+```
+sudo docker compose -p synology-mcp build synology-mcp
+sudo docker run --rm -it --network none synology-mcp:latest mcp-synology hash-password
+```
+
+The passphrase must contain at least 16 characters.
+
+## 4. Starting the containers
+
+```
+sudo docker compose -p synology-mcp up -d
+sudo docker compose -p synology-mcp ps
+curl -s http://127.0.0.1:8767/healthz
+```
+
+A healthy start answers `ok`. The server refuses to start, with one `Configuration error` line per problem, when the sign-in settings are incomplete, when the issuer host is missing from `PUBLIC_HOSTS`, or when `data/` cannot be written. As such, a public listener without the sign-in layer cannot be started by mistake. The logs are available through `sudo docker compose -p synology-mcp logs synology-mcp`.
+
+## 5. Funnel
+
+The sidecar joins the tailnet as `synology-mcp` and applies `tailscale/serve.json`, which publishes port 443 through Funnel and forwards every request to `127.0.0.1:8767` inside the shared network namespace. Funnel is confirmed from outside the tailnet with the following request, which should answer 401 together with a `WWW-Authenticate` header that names the metadata address:
+
+```
+curl -si -X POST https://synology-mcp.<tailnet>.ts.net/mcp | head -5
+```
+
+## 6. Adding the connector in Claude
+
+1. In Claude, open **Settings > Connectors > Add custom connector**, enter a name such as `Synology NAS` and the address `https://synology-mcp.<tailnet>.ts.net/mcp`, and leave the OAuth client fields empty.
+2. Select **Connect**. The browser opens the sign-in page of the server, which names the requesting client and the access that the connection receives.
+3. Enter the owner passphrase and select **Allow**. Claude then lists the File Station tools that the configuration permits.
+
+## 7. Widening the access later
+
+- **Write operations** (create folder, rename, copy, move) require `permission: write` in `config.yaml`, Read/Write permission for the DSM account on the folders concerned, and a restart with `sudo docker compose -p synology-mcp up -d`.
+- **Deleting and restoring** additionally require `HTTP_WITHHELD_TOOLS` in `.env`, set to the tools that should remain withheld (for example `upload_file,download_file`), or to `none`.
+- **Revoking every connection** is achieved by stopping the container and deleting `data/oauth-state.json`, after which each client must pass the sign-in page again. A new passphrase hash in `.env` also invalidates any sign-in page that is still open.

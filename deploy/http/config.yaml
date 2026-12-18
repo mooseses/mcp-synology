@@ -1,0 +1,19 @@
+# mcp-synology over HTTP: which modules run, and at which permission.
+# The connection details come from .env (SYNOLOGY_*), so this file holds no secret.
+schema_version: 1
+
+# The container has no update channel of its own; the image is rebuilt instead.
+check_for_updates: false
+
+# DSM's default certificate is self-signed. Either install one the container trusts, or trust
+# DSM's own by its fingerprint (docs/https.md shows the command that prints it on the NAS):
+# connection:
+#   tls_fingerprint: "AB:12:...:9F"
+
+modules:
+  filestation:
+    enabled: true
+    # read: browse, search, sizes, recycle bin listing. write adds create, rename, copy and
+    # move; deleting and restoring stay held back over HTTP unless HTTP_WITHHELD_TOOLS says
+    # otherwise.
+    permission: read

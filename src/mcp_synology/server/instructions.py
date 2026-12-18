@@ -81,6 +81,22 @@ def _module_sections(plan: _ModulePlan) -> list[str]:
     return [s for s in sections if s]
 
 
+# Tools a running HTTP server leaves out (HTTP_WITHHELD_TOOLS), whatever the config allows.
+_HTTP_WITHHELD_NOTICE = (
+    "\n\nHELD BACK OVER HTTP:\n"
+    "This connection is served over HTTP, which holds back these tools: {tools}. They exist; "
+    "if the user asks for one, say so, and that the NAS owner turns it on in the server's "
+    "HTTP_WITHHELD_TOOLS setting. Don't say the server can't do it."
+)
+
+
+def _http_withheld_notice(plan: _ModulePlan, withheld: frozenset[str]) -> str:
+    """The HTTP transport's own line for the tools it holds back that the permissions would
+    register (``plan`` is before they were taken out); empty when there are none."""
+    held = sorted(name for *_, allowed in plan for name in allowed & withheld)
+    return _HTTP_WITHHELD_NOTICE.format(tools=", ".join(held)) if held else ""
+
+
 def _withheld_tools_notice(config: AppConfig, plan: _ModulePlan) -> str:
     """Say which tools this connection doesn't register, and how to enable them.
 

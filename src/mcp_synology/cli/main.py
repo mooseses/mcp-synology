@@ -112,7 +112,7 @@ def main(
 
     # Track version changes for --revert. Best effort (#455): a home that can't be written
     # must not stop serve, or any other command, from starting.
-    interactive = ctx.invoked_subcommand != "serve"
+    interactive = ctx.invoked_subcommand not in ("serve", "hash-password")
 
     def track(state: dict[str, Any]) -> None:
         current = _get_current_version()
@@ -128,11 +128,7 @@ def main(
     # (serve is launched by Claude Desktop; upgrading mid-launch is risky). Not under uvx,
     # which has nothing installed: a flag left by a uv tool or pipx copy would only print
     # that on every run (#635 pre-QA r3).
-    if (
-        state.get("auto_upgrade")
-        and ctx.invoked_subcommand != "serve"
-        and detect_installer() != "uvx"
-    ):
+    if state.get("auto_upgrade") and interactive and detect_installer() != "uvx":
         _auto_upgrade_if_newer()
 
     if ctx.invoked_subcommand is None:
@@ -141,9 +137,21 @@ def main(
 
 @main.command()
 @click.option("-c", "--config", type=click.Path(), help="Path to config file")
-def serve(config: str | None) -> None:
-    """Start the MCP server (launched by Claude Desktop)."""
+@click.option(
+    "--transport",
+    type=click.Choice(["stdio", "http"]),
+    default="stdio",
+    show_default=True,
+    help="stdio for a local MCP client; http serves streamable HTTP for a remote one, "
+    "configured by environment variables (see docs/http.md)",
+)
+def serve(config: str | None, transport: str) -> None:
+    """Start the MCP server (launched by Claude Desktop, or over HTTP)."""
     _init_early_logging()
+
+    if transport == "http":
+        _serve_http(config)
+        return
 
     from mcp_synology.server import create_server
 
@@ -161,6 +169,40 @@ def serve(config: str | None) -> None:
             say(str(e.code), err=True)
         logging.shutdown()
         os._exit(0 if e.code is None else e.code if isinstance(e.code, int) else 1)
+
+
+def _serve_http(config: str | None) -> None:
+    """Check the HTTP settings before anything else, then serve until stopped."""
+    from mcp_synology.web.settings import HttpSettings
+
+    settings = HttpSettings.from_env()
+    if problems := settings.problems():
+        for problem in problems:
+            say(f"Configuration error: {problem}", fg="red", err=True)
+        raise SystemExit(2)
+    app_config = load_or_exit(config)
+
+    from mcp_synology.web.app import run
+
+    run(app_config, settings)
+
+
+@main.command("hash-password")
+def hash_password() -> None:
+    """Make OWNER_PASSWORD_HASH, the HTTP sign-in's owner passphrase, for the .env file."""
+    import getpass
+
+    from mcp_synology.web.passphrase import MIN_PASSPHRASE_CHARS, hash_passphrase
+
+    first = getpass.getpass("Owner passphrase: ")
+    if first != getpass.getpass("Repeat passphrase: ") or len(first) < MIN_PASSPHRASE_CHARS:
+        say(
+            f"The entries differ or are shorter than {MIN_PASSPHRASE_CHARS} characters.",
+            fg="red",
+            err=True,
+        )
+        raise SystemExit(1)
+    say(hash_passphrase(first))
 
 
 # Import and attach subcommands — avoids circular imports since

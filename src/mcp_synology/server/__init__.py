@@ -15,6 +15,7 @@ from mcp_synology.server.instructions import (
     _BASE_INSTRUCTIONS,
     _LOCAL_MACHINE_INSTRUCTIONS,
     _fill_template,
+    _http_withheld_notice,
     _local_paths_notice,
     _module_sections,
     _read_instructions_file,
@@ -36,6 +37,8 @@ from mcp_synology.server.validation import (
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
+    from mcp.server.auth.provider import OAuthAuthorizationServerProvider
+    from mcp.server.auth.settings import AuthSettings
     from mcp.server.mcpserver import MCPServer
 
     from mcp_synology.core.config.models import AppConfig
@@ -43,11 +46,20 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def create_server(config: AppConfig) -> MCPServer:
+def create_server(
+    config: AppConfig,
+    *,
+    auth: AuthSettings | None = None,
+    auth_server_provider: OAuthAuthorizationServerProvider[Any, Any, Any] | None = None,
+    withheld_tools: frozenset[str] = frozenset(),
+) -> MCPServer:
     """Create and configure the MCP server.
 
     This sets up the MCP server instance and registers tools based on
-    module configuration and permission tiers.
+    module configuration and permission tiers. Stdio passes the config alone; the HTTP
+    transport (`mcp_synology.web`) adds its sign-in layer (``auth`` and
+    ``auth_server_provider``, given to the SDK as they are) and ``withheld_tools``, tool names
+    left out whatever the permissions allow, which the instructions name.
     """
     settings = module_settings(config)
     for notice in _unknown_keys(config):
@@ -76,7 +88,11 @@ def create_server(config: AppConfig) -> MCPServer:
 
     # Resolve each enabled module's tools first, so the instructions can include only the
     # enabled modules' sections and say which tools this connection withholds.
-    plan = _module_plan(config)
+    full_plan = _module_plan(config)
+    plan = [
+        (name, module, mod_config, allowed - withheld_tools)
+        for name, module, mod_config, allowed in full_plan
+    ]
     # Logged by serve too: the client's MCP log is where a broken conversation sends people.
     # The same plan, so a disabled module's DEBUG line is logged once.
     if name_problem := server_name_problem(config, plan):
@@ -109,7 +125,10 @@ def create_server(config: AppConfig) -> MCPServer:
 
     if replacement is None:
         # A full replacement file is the user's own; everything else gets the notices.
-        instructions += _withheld_tools_notice(config, plan)
+        # The permission notice from the plan before HTTP's withheld tools: those get a line
+        # of their own, since `permission: write` wouldn't bring them back.
+        instructions += _withheld_tools_notice(config, full_plan)
+        instructions += _http_withheld_notice(full_plan, withheld_tools)
         local_paths = _local_paths_notice(config, plan, settings)
         if local_paths:
             local_machine = _strip_html_comments(_LOCAL_MACHINE_INSTRUCTIONS).strip()
@@ -143,6 +162,8 @@ def create_server(config: AppConfig) -> MCPServer:
         icons=_load_icons(),
         version=__version__,
         lifespan=_lifespan,
+        auth=auth,
+        auth_server_provider=auth_server_provider,
     )
     server.update_notices = updates
 
