@@ -75,6 +75,10 @@ modules:
     enabled: true  # read-only (no write tools); needs a DSM administrator account
   surveillance:
     enabled: true  # read-only here (permission: write adds move_camera); the account needs a Surveillance Station privilege profile
+  containermanager:
+    enabled: true  # read-only here (permission: write adds start, stop, build, pull and delete); needs a DSM administrator account
+  packagecenter:
+    enabled: true  # read-only here (permission: write adds start, stop, update, install and uninstall); needs a DSM administrator account
 
 logging:
   level: debug

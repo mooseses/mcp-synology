@@ -1,0 +1,71 @@
+[
+  {
+    "name": "list_packages",
+    "title": "List installed packages",
+    "description": "List the packages installed on the NAS: name, ID, version, status (running or stopped) and, unless check_updates is false, the newer version Package Center's catalog offers, from Synology and from any added package source. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "check_updates": {
+          "default": true,
+          "description": "Look up newer versions in the catalog (default true; slower).",
+          "type": "boolean"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "browse_packages",
+    "title": "Browse the Package Center catalog",
+    "description": "Browse Package Center's catalog: Synology's packages and those of the package sources added to Package Center (SynoCommunity, for example), with version, source and whether each is installed. Search by name, ID or description, or by source. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Show only packages whose name, ID or description holds this."
+        },
+        "source": {
+          "type": "string",
+          "description": "Show only packages from a source whose name holds this (`Synology`)."
+        },
+        "include_beta": {
+          "default": false,
+          "description": "Include beta releases (default false).",
+          "type": "boolean"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Skip this many packages.",
+          "type": "integer"
+        },
+        "limit": {
+          "default": 50,
+          "description": "Show at most this many (1–200).",
+          "type": "integer"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "list_package_sources",
+    "title": "List package sources",
+    "description": "List the package sources added to Package Center (Settings > Package Sources): name and location. Synology's own source is always there and isn't listed. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  }
+]

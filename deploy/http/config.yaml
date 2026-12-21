@@ -17,3 +17,19 @@ modules:
     # move; deleting and restoring stay held back over HTTP unless HTTP_WITHHELD_TOOLS says
     # otherwise.
     permission: read
+
+  # Container Manager (Docker): read lists containers, projects, images, logs and resource use;
+  # write adds starting, stopping, restarting and rebuilding containers and projects, and
+  # pulling images. Deleting containers, projects and images stays held back over HTTP unless
+  # HTTP_WITHHELD_TOOLS says otherwise. Needs a DSM administrator account.
+  containermanager:
+    enabled: true
+    permission: write
+
+  # Package Center: read lists installed packages with their updates, the catalog (added
+  # package sources included) and the sources; write adds starting, stopping and updating
+  # packages. Installing, uninstalling and adding or removing package sources stay held back
+  # over HTTP unless HTTP_WITHHELD_TOOLS says otherwise. Needs a DSM administrator account.
+  packagecenter:
+    enabled: true
+    permission: write

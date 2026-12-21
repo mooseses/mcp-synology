@@ -52,6 +52,8 @@ _REPEATABLE_METHODS = frozenset(
         "download",
         "peek_item_count",
         "potential_spares_dump",
+        # Container Manager's image pull: only reads the pull's progress.
+        "pull_status",
     }
 )
 

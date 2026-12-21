@@ -1026,9 +1026,22 @@ class TestWithheldToolsNotice:
                 "photos": {"enabled": True, "permission": "write"},
                 "storage": {"enabled": True},
                 "surveillance": {"enabled": True, "permission": "write"},
+                "containermanager": {"enabled": True, "permission": "write"},
+                "packagecenter": {"enabled": True, "permission": "write"},
             }
         )
         assert "PERMISSIONS" not in text
+
+    @pytest.mark.parametrize(("module", "tools"), [("containermanager", 13), ("packagecenter", 9)])
+    def test_container_and_package_modules_say_how_to_enable_them(
+        self, module: str, tools: int
+    ) -> None:
+        text = self._instructions(modules={"filestation": {"enabled": True, "permission": "write"}})
+        line = next(x for x in text.splitlines() if f"The {module} module" in x)
+        assert line == (
+            f"- The {module} module ({tools} tools) is not enabled. The user can add `{module}` "
+            "under `modules:` in the mcp-synology config (it needs a DSM administrator account)."
+        )
 
     def test_module_not_enabled_is_named(self) -> None:
         text = self._instructions(modules={"filestation": {"enabled": True, "permission": "write"}})
@@ -2231,7 +2244,9 @@ class TestInstructionComments:
 # +436 by #861: delete_files, move_files and rename say a path a running copy, move or restore
 # is still writing is refused until it ends.
 # +155 by #658: they say what a running move or restore is still taking away is refused too.
-PAYLOAD_BUDGET_CHARS = 72_361
+# +347: the PERMISSIONS section names the containermanager and packagecenter modules as not
+# enabled, with how to enable them.
+PAYLOAD_BUDGET_CHARS = 72_708
 
 
 class TestPayloadBudget:

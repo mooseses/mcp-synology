@@ -37,6 +37,8 @@ SPECS = {
     "photos": "photos-module-spec.md",
     "storage": "storage-module-spec.md",
     "surveillance": "surveillance-module-spec.md",
+    "containermanager": "containermanager-module-spec.md",
+    "packagecenter": "packagecenter-module-spec.md",
 }
 
 _HEADING = re.compile(r"^### \d+\. `([a-z_]+)`", re.M)

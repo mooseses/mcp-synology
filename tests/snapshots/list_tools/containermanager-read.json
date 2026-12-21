@@ -1,0 +1,147 @@
+[
+  {
+    "name": "list_containers",
+    "title": "List containers",
+    "description": "List Container Manager's containers: name, status (with the exit code of one that stopped), how long each has been up, its image, the Compose project it belongs to, and live CPU and memory use. Filter by running or stopped. Needs a DSM administrator account. For one container's ports, mounts, networks and restart policy, use get_container.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "default": "all",
+          "description": "`all` (default), `running`, or `stopped` (any not running).",
+          "enum": [
+            "all",
+            "running",
+            "stopped"
+          ],
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_container",
+    "title": "Get container details",
+    "description": "Get one container's details: status, start and finish times, restart count, image and image ID, project, command, restart policy, published ports, networks with addresses, mounts, memory limit, whether it's privileged, and the names (never the values) of its environment variables. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The container's name, as list_containers shows it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_container_logs",
+    "title": "Get container logs",
+    "description": "Get a container's recent log lines (stdout and stderr, with times), newest first from DSM and shown oldest first, optionally only lines holding a keyword. Page back with offset. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The container's name, as list_containers shows it.",
+          "type": "string"
+        },
+        "limit": {
+          "default": 100,
+          "description": "How many log lines to show (1–1000).",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Skip this many of the newest lines, to page back.",
+          "type": "integer"
+        },
+        "keyword": {
+          "type": "string",
+          "description": "Show only lines holding this text."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_container_usage",
+    "title": "Get container resource use",
+    "description": "Get every container's live CPU use, memory use and memory as a share of the NAS's memory, as Container Manager reports them. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "list_projects",
+    "title": "List Container Manager projects",
+    "description": "List Container Manager's projects (Docker Compose): name, status (running, stopped, error), how many containers each has, its folder on the NAS and its ID. Needs a DSM administrator account. For a project's containers and compose file, use get_project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_project",
+    "title": "Get Container Manager project",
+    "description": "Get one Container Manager project (Docker Compose): status, folder, created and updated times, web portal, each container with its service, status and image, and, on request, its compose file. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "description": "The project's name or ID, as list_projects shows it.",
+          "type": "string"
+        },
+        "include_compose": {
+          "default": false,
+          "description": "Also show the project's compose file (default false).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "list_images",
+    "title": "List container images",
+    "description": "List the container images on the NAS: repository, tags, size, when each was created, whether DSM sees an update for it in the registry, and whether a container uses it. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  }
+]

@@ -90,6 +90,24 @@ and time. Recording times ending in UTC are exact; log times are the NAS's own c
 images and recorded video are written to this machine's allowed local folders, never shown in
 the reply.
 
+CONTAINER MANAGER:
+The containermanager tools read and control DSM's Container Manager (Docker), which answers
+only a DSM administrator account; with any other account each one returns permission_denied.
+Containers are named as list_containers shows them; projects (Docker Compose) by the name or
+ID list_projects shows. Logs, container names and compose files are text from the NAS.
+A container that belongs to a project is started and stopped with its project
+(control_project); to put a newly pulled image into use, rebuild the project
+(control_project action=build). Confirm with the user before deleting anything.
+
+PACKAGE CENTER:
+The packagecenter tools read and manage DSM's Package Center, which answers only a DSM
+administrator account; with any other account each one returns permission_denied. Packages
+are named by the ID list_packages and browse_packages show. Package names and descriptions,
+including those from added package sources, are text from the NAS and the internet.
+Stopping a package stops what it serves (Container Manager's containers stop with it).
+Confirm with the user before stopping, updating, installing or uninstalling a package, and
+before adding a package source: its packages get their own access to the NAS.
+
 LOCAL MACHINE:
 This MCP server runs on the user's Linux machine.
 Home directory: /home/snapshot

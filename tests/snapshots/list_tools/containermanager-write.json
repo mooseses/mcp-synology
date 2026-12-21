@@ -1,0 +1,315 @@
+[
+  {
+    "name": "list_containers",
+    "title": "List containers",
+    "description": "List Container Manager's containers: name, status (with the exit code of one that stopped), how long each has been up, its image, the Compose project it belongs to, and live CPU and memory use. Filter by running or stopped. Needs a DSM administrator account. For one container's ports, mounts, networks and restart policy, use get_container.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "default": "all",
+          "description": "`all` (default), `running`, or `stopped` (any not running).",
+          "enum": [
+            "all",
+            "running",
+            "stopped"
+          ],
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_container",
+    "title": "Get container details",
+    "description": "Get one container's details: status, start and finish times, restart count, image and image ID, project, command, restart policy, published ports, networks with addresses, mounts, memory limit, whether it's privileged, and the names (never the values) of its environment variables. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The container's name, as list_containers shows it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_container_logs",
+    "title": "Get container logs",
+    "description": "Get a container's recent log lines (stdout and stderr, with times), newest first from DSM and shown oldest first, optionally only lines holding a keyword. Page back with offset. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The container's name, as list_containers shows it.",
+          "type": "string"
+        },
+        "limit": {
+          "default": 100,
+          "description": "How many log lines to show (1–1000).",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Skip this many of the newest lines, to page back.",
+          "type": "integer"
+        },
+        "keyword": {
+          "type": "string",
+          "description": "Show only lines holding this text."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_container_usage",
+    "title": "Get container resource use",
+    "description": "Get every container's live CPU use, memory use and memory as a share of the NAS's memory, as Container Manager reports them. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "list_projects",
+    "title": "List Container Manager projects",
+    "description": "List Container Manager's projects (Docker Compose): name, status (running, stopped, error), how many containers each has, its folder on the NAS and its ID. Needs a DSM administrator account. For a project's containers and compose file, use get_project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_project",
+    "title": "Get Container Manager project",
+    "description": "Get one Container Manager project (Docker Compose): status, folder, created and updated times, web portal, each container with its service, status and image, and, on request, its compose file. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "description": "The project's name or ID, as list_projects shows it.",
+          "type": "string"
+        },
+        "include_compose": {
+          "default": false,
+          "description": "Also show the project's compose file (default false).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "list_images",
+    "title": "List container images",
+    "description": "List the container images on the NAS: repository, tags, size, when each was created, whether DSM sees an update for it in the registry, and whether a container uses it. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "control_container",
+    "title": "Start, stop or restart a container",
+    "description": "Start, stop or restart a container, and report its status afterwards. Stopping interrupts whatever the container serves. A container that belongs to a project is better started and stopped with control_project. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The container's name, as list_containers shows it.",
+          "type": "string"
+        },
+        "action": {
+          "description": "`start`, `stop` or `restart`.",
+          "enum": [
+            "start",
+            "stop",
+            "restart"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "action"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "control_project",
+    "title": "Start, stop, restart or build a project",
+    "description": "Start, stop, restart or build a Container Manager project (Docker Compose), and report its status afterwards. Build creates the project's containers again from its compose file and the images on the NAS: use it after editing the compose file or pulling a newer image. Stopping interrupts what the project serves. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "description": "The project's name or ID, as list_projects shows it.",
+          "type": "string"
+        },
+        "action": {
+          "description": "`start`, `stop`, `restart` or `build`.",
+          "enum": [
+            "start",
+            "stop",
+            "restart",
+            "build"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "action"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "pull_image",
+    "title": "Pull a container image",
+    "description": "Pull a container image from the registry Container Manager uses (Docker Hub by default), for a new image or a newer version of one on the NAS. Follows the pull for up to 40 seconds, then leaves it running in Container Manager. A running container keeps its old image until it's recreated. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "description": "The image's repository (`nginx`, `linuxserver/plex`); `name:tag` is taken too.",
+          "type": "string"
+        },
+        "tag": {
+          "default": "latest",
+          "description": "The image's tag (default `latest`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "delete_container",
+    "title": "Delete a container",
+    "description": "Delete a container that isn't part of a project. Refuses a running container unless force is true. What the container stored outside its mounted folders is lost. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The container's name, as list_containers shows it.",
+          "type": "string"
+        },
+        "force": {
+          "default": false,
+          "description": "Delete it even while it runs (default false).",
+          "type": "boolean"
+        },
+        "keep_settings": {
+          "default": false,
+          "description": "Keep DSM's saved settings for it, so starting a container of that name creates it again from its image (default false).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "delete_project",
+    "title": "Delete a Container Manager project",
+    "description": "Delete a stopped Container Manager project (Docker Compose) from Container Manager. Refuses a running project. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "description": "The project's name or ID, as list_projects shows it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "delete_image",
+    "title": "Delete a container image",
+    "description": "Delete a container image from the NAS. Refuses an image a container uses; it can be pulled again later. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "description": "The image's repository (`nginx`, `linuxserver/plex`); `name:tag` is taken too.",
+          "type": "string"
+        },
+        "tag": {
+          "default": "latest",
+          "description": "The image's tag (default `latest`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  }
+]
