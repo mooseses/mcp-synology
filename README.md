@@ -61,6 +61,8 @@ Each module covers one DSM package. A module loads only when it's listed under `
 | [Download Station](#download-station) | `downloadstation` | 5 · Most | 7 · Partial | Any, with the Download Station privilege (other accounts see only their own tasks) | 7.1 – 7.4.1 |
 | [Storage](#storage) | `storage` | 11 · Most | — | Admin only | 7.1 – 7.4.1 |
 | [Surveillance Station](#surveillance-station) | `surveillance` | 9 · Partial | 1 · Partial | Any with the Surveillance Station application privilege; all but `get_surveillance_info` and `get_home_mode` need a Surveillance Station privilege profile | 7.1.1 (Surveillance Station 9.3.0) |
+| [Container Manager](#container-manager) | `containermanager` | 7 · Partial | 6 · Partial | Admin only | 7.2 and later (not yet tested on a live NAS) |
+| [Package Center](#package-center) | `packagecenter` | 3 · Partial | 6 · Partial | Admin only | 7.1 – 7.4.1 (API list; not yet tested on a live NAS) |
 
 What's not covered, in short (each module's section has the full list):
 
@@ -70,6 +72,8 @@ What's not covered, in short (each module's section has the full list):
 - **Download Station:** BT search, RSS feeds, choosing files inside a torrent, editing a torrent's trackers, settings other than speed limits and the default destination.
 - **Storage:** no WRITE tools (no data scrubbing, S.M.A.R.T. tests, hot spares, storage settings, TRIM or snapshot changes); no iSCSI LUNs and SAN Manager, Hyper Backup or Task Scheduler. Never anything that wipes disks or changes a pool's layout.
 - **Surveillance Station:** the one WRITE tool points a pan/tilt camera; no camera settings, recording, Home Mode, zoom or patrol changes; no alerts list or live streams, and no Central Management System.
+- **Container Manager:** no container or project creation, compose-file editing, networks, registries, image export or import, or `clean` (Compose `down`).
+- **Package Center:** no manual `.spk` installs, package settings, licenses or installation wizards, or Package Center settings (trust level, automatic updates).
 
 ## Quick start
 
@@ -454,6 +458,58 @@ modules:
 **Not covered:** no camera settings, recording or Home Mode changes; no zoom, diagonal moves or patrols (`move_camera` moves a camera only left, right, up and down, Home and to a preset). No list of alerts (not yet captured), still frames from inside a recording, live streams or Central Management System.
 
 Spec: [`docs/specs/surveillance-module-spec.md`](docs/specs/surveillance-module-spec.md).
+
+### Container Manager
+
+See and control DSM's Container Manager (Docker): containers, Compose projects, images and logs.
+
+- **READ:** `list_containers`, `get_container`, `get_container_logs`, `get_container_usage`, `list_projects`, `get_project`, `list_images`
+- **WRITE:** `control_container`, `control_project`, `pull_image`, `delete_container`, `delete_project`, `delete_image`
+
+```yaml
+modules:
+  containermanager:
+    enabled: true
+    permission: write   # read: lists, details, logs and resource use only
+```
+
+**Settings:** none.
+
+**Tools.** `list_containers` shows every container with its status, uptime, image, project and live CPU and memory; `get_container` gives one container's ports, mounts, networks and restart policy (environment variables by name only, never their values); `get_container_logs` pages back through a container's log. A Compose project is started, stopped, restarted or rebuilt with `control_project`; after `pull_image` brings a newer image, `control_project action=build` puts it into use. Each write reads the state back and reports it.
+
+**Accounts.** An administrator account only: Container Manager answers no other account, so with any other account every tool returns `permission_denied`.
+
+**DSM versions:** DSM 7.2 and later (Container Manager); the Docker package on DSM 7.1 offers the same container and image APIs but no projects. The module has not yet been tested against a live NAS: its API names and parameters come from published clients that work against DSM 7.2–7.3, as the spec lists, and the spec's open items are what a first capture must confirm. Over HTTP, `delete_container`, `delete_project` and `delete_image` are held back unless `HTTP_WITHHELD_TOOLS` says otherwise.
+
+**Not covered:** creating containers or projects, editing compose files (File Station can edit them in the project's folder), networks, registries, image export and import, and `clean` (Compose `down`, which also removes a project's volumes).
+
+Spec: [`docs/specs/containermanager-module-spec.md`](docs/specs/containermanager-module-spec.md).
+
+### Package Center
+
+See and manage DSM's Package Center: installed packages and their updates, the catalog including added package sources, and the sources themselves.
+
+- **READ:** `list_packages`, `browse_packages`, `list_package_sources`
+- **WRITE:** `control_package`, `update_package`, `install_package`, `uninstall_package`, `add_package_source`, `delete_package_source`
+
+```yaml
+modules:
+  packagecenter:
+    enabled: true
+    permission: write   # read: installed packages, available updates, the catalog and sources
+```
+
+**Settings:** none.
+
+**Tools.** `list_packages` shows each installed package's version and status, and the newer version Package Center's catalog offers. `browse_packages` searches the catalog, Synology's packages and those of every added source (SynoCommunity, for example). `update_package` and `install_package` download from the catalog and install, follow the download for up to 40 seconds, and finish on a second call if it takes longer.
+
+**Accounts.** An administrator account only: Package Center answers no other account, so with any other account every tool returns `permission_denied`.
+
+**DSM versions:** 7.1 – 7.4.1: every API and method the module calls is on DSM's own API lists for those versions. The requests' parameters have not yet been tested against a live NAS; the spec's open items are what a first capture must confirm. Over HTTP, `install_package`, `uninstall_package`, `add_package_source` and `delete_package_source` are held back unless `HTTP_WITHHELD_TOOLS` says otherwise.
+
+**Not covered:** manual `.spk` installs, packages whose installation asks for a license or settings, each package's own settings, and Package Center's settings (trust level, automatic updates, beta channel).
+
+Spec: [`docs/specs/packagecenter-module-spec.md`](docs/specs/packagecenter-module-spec.md).
 
 ## Features
 

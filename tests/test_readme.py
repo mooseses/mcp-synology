@@ -46,6 +46,8 @@ SECTIONS = {
     "downloadstation": "Download Station",
     "storage": "Storage",
     "surveillance": "Surveillance Station",
+    "containermanager": "Container Manager",
+    "packagecenter": "Package Center",
 }
 
 _TABLE_ROW = re.compile(r"^\| \[[^\]]+\]\(#[^)]+\) \| `([a-z]+)` \| ([^|]+) \| ([^|]+) \|", re.M)

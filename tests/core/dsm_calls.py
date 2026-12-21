@@ -134,6 +134,20 @@ READS = frozenset(
         "SYNO.SurveillanceStation.Recording/GetRangeExportProgress",
         "SYNO.SurveillanceStation.Recording/List",
         "SYNO.SurveillanceStation.SnapShot/List",
+        # Container Manager and Package Center.
+        "SYNO.Core.Package/get",
+        "SYNO.Core.Package/list",
+        "SYNO.Core.Package.Feed/list",
+        "SYNO.Core.Package.Installation/status",
+        "SYNO.Core.Package.Server/list",
+        "SYNO.Docker.Container/get",
+        "SYNO.Docker.Container/list",
+        "SYNO.Docker.Container.Log/get",
+        "SYNO.Docker.Container.Resource/get",
+        "SYNO.Docker.Image/list",
+        "SYNO.Docker.Image/pull_status",
+        "SYNO.Docker.Project/get",
+        "SYNO.Docker.Project/list",
     }
 )
 
@@ -195,5 +209,24 @@ WRITES = frozenset(
         "SYNO.SurveillanceStation.PTZ/Move",
         "SYNO.SurveillanceStation.Recording/OnRangeExportDone",
         "SYNO.SurveillanceStation.Recording/RangeExport",
+        # Container Manager and Package Center.
+        "SYNO.Core.Package.Control/start",
+        "SYNO.Core.Package.Control/stop",
+        "SYNO.Core.Package.Feed/add",
+        "SYNO.Core.Package.Feed/delete",
+        "SYNO.Core.Package.Installation/check",
+        "SYNO.Core.Package.Installation/install",
+        "SYNO.Core.Package.Installation.Download/check",
+        "SYNO.Core.Package.Uninstallation/uninstall",
+        "SYNO.Docker.Container/delete",
+        "SYNO.Docker.Container/restart",
+        "SYNO.Docker.Container/start",
+        "SYNO.Docker.Container/stop",
+        "SYNO.Docker.Image/delete",
+        "SYNO.Docker.Image/pull_start",
+        "SYNO.Docker.Project/build",
+        "SYNO.Docker.Project/delete",
+        "SYNO.Docker.Project/start",
+        "SYNO.Docker.Project/stop",
     }
 )

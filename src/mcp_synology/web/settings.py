@@ -25,10 +25,24 @@ LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 DEFAULT_PORT = 8767
 
 # Off over HTTP unless HTTP_WITHHELD_TOOLS says otherwise: deleting and restoring (restore can
-# replace a file), and the two tools that read or write this machine's files, which in a
-# container are the container's, not the remote client's.
+# replace a file), the two tools that read or write this machine's files, which in a container
+# are the container's, not the remote client's, deleting Container Manager's containers,
+# projects and images, and changing what software is on the NAS (installing, uninstalling,
+# and adding or removing a package source).
 DEFAULT_WITHHELD_TOOLS = frozenset(
-    {"delete_files", "restore_from_recycle_bin", "upload_file", "download_file"}
+    {
+        "delete_files",
+        "restore_from_recycle_bin",
+        "upload_file",
+        "download_file",
+        "delete_container",
+        "delete_project",
+        "delete_image",
+        "install_package",
+        "uninstall_package",
+        "add_package_source",
+        "delete_package_source",
+    }
 )
 
 

@@ -1,5 +1,318 @@
 [
   {
+    "name": "list_containers",
+    "title": "List containers",
+    "description": "List Container Manager's containers: name, status (with the exit code of one that stopped), how long each has been up, its image, the Compose project it belongs to, and live CPU and memory use. Filter by running or stopped. Needs a DSM administrator account. For one container's ports, mounts, networks and restart policy, use get_container.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "default": "all",
+          "description": "`all` (default), `running`, or `stopped` (any not running).",
+          "enum": [
+            "all",
+            "running",
+            "stopped"
+          ],
+          "type": "string"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_container",
+    "title": "Get container details",
+    "description": "Get one container's details: status, start and finish times, restart count, image and image ID, project, command, restart policy, published ports, networks with addresses, mounts, memory limit, whether it's privileged, and the names (never the values) of its environment variables. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The container's name, as list_containers shows it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_container_logs",
+    "title": "Get container logs",
+    "description": "Get a container's recent log lines (stdout and stderr, with times), newest first from DSM and shown oldest first, optionally only lines holding a keyword. Page back with offset. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The container's name, as list_containers shows it.",
+          "type": "string"
+        },
+        "limit": {
+          "default": 100,
+          "description": "How many log lines to show (1–1000).",
+          "type": "integer"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Skip this many of the newest lines, to page back.",
+          "type": "integer"
+        },
+        "keyword": {
+          "type": "string",
+          "description": "Show only lines holding this text."
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_container_usage",
+    "title": "Get container resource use",
+    "description": "Get every container's live CPU use, memory use and memory as a share of the NAS's memory, as Container Manager reports them. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "list_projects",
+    "title": "List Container Manager projects",
+    "description": "List Container Manager's projects (Docker Compose): name, status (running, stopped, error), how many containers each has, its folder on the NAS and its ID. Needs a DSM administrator account. For a project's containers and compose file, use get_project.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "get_project",
+    "title": "Get Container Manager project",
+    "description": "Get one Container Manager project (Docker Compose): status, folder, created and updated times, web portal, each container with its service, status and image, and, on request, its compose file. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "description": "The project's name or ID, as list_projects shows it.",
+          "type": "string"
+        },
+        "include_compose": {
+          "default": false,
+          "description": "Also show the project's compose file (default false).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "list_images",
+    "title": "List container images",
+    "description": "List the container images on the NAS: repository, tags, size, when each was created, whether DSM sees an update for it in the registry, and whether a container uses it. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "control_container",
+    "title": "Start, stop or restart a container",
+    "description": "Start, stop or restart a container, and report its status afterwards. Stopping interrupts whatever the container serves. A container that belongs to a project is better started and stopped with control_project. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The container's name, as list_containers shows it.",
+          "type": "string"
+        },
+        "action": {
+          "description": "`start`, `stop` or `restart`.",
+          "enum": [
+            "start",
+            "stop",
+            "restart"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "action"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "control_project",
+    "title": "Start, stop, restart or build a project",
+    "description": "Start, stop, restart or build a Container Manager project (Docker Compose), and report its status afterwards. Build creates the project's containers again from its compose file and the images on the NAS: use it after editing the compose file or pulling a newer image. Stopping interrupts what the project serves. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "description": "The project's name or ID, as list_projects shows it.",
+          "type": "string"
+        },
+        "action": {
+          "description": "`start`, `stop`, `restart` or `build`.",
+          "enum": [
+            "start",
+            "stop",
+            "restart",
+            "build"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "project",
+        "action"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "pull_image",
+    "title": "Pull a container image",
+    "description": "Pull a container image from the registry Container Manager uses (Docker Hub by default), for a new image or a newer version of one on the NAS. Follows the pull for up to 40 seconds, then leaves it running in Container Manager. A running container keeps its old image until it's recreated. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "description": "The image's repository (`nginx`, `linuxserver/plex`); `name:tag` is taken too.",
+          "type": "string"
+        },
+        "tag": {
+          "default": "latest",
+          "description": "The image's tag (default `latest`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "delete_container",
+    "title": "Delete a container",
+    "description": "Delete a container that isn't part of a project. Refuses a running container unless force is true. What the container stored outside its mounted folders is lost. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "The container's name, as list_containers shows it.",
+          "type": "string"
+        },
+        "force": {
+          "default": false,
+          "description": "Delete it even while it runs (default false).",
+          "type": "boolean"
+        },
+        "keep_settings": {
+          "default": false,
+          "description": "Keep DSM's saved settings for it, so starting a container of that name creates it again from its image (default false).",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "delete_project",
+    "title": "Delete a Container Manager project",
+    "description": "Delete a stopped Container Manager project (Docker Compose) from Container Manager. Refuses a running project. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "description": "The project's name or ID, as list_projects shows it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "project"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "delete_image",
+    "title": "Delete a container image",
+    "description": "Delete a container image from the NAS. Refuses an image a container uses; it can be pulled again later. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "description": "The image's repository (`nginx`, `linuxserver/plex`); `name:tag` is taken too.",
+          "type": "string"
+        },
+        "tag": {
+          "default": "latest",
+          "description": "The image's tag (default `latest`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
     "name": "list_downloads",
     "description": "List download tasks in the Download Station queue. Returns a table with id, title, type (bt/http/ftp/nzb), status, size, progress%, download and upload speed, ETA, and completion time. Paged (25 by default); the footer gives the true total and the next offset. A status filter or sort covers the whole queue, not just one page: sort_by=completed with limit=1 gives the most recently finished task. Accounts that are not Download Station managers see only their own tasks (the output says so), so an empty list does not mean the NAS is idle.\n\nThis is the 'test' NAS connection: when the user names one, use these tools only if it's this one. When a request names none, follow whatever the user has set or said that makes one connection the default, or that names which to use for it; otherwise use this one only if it's the only NAS connection, and ask which if there are several. If a call fails, ask the user: don't retry it on another connection.",
     "inputSchema": {
@@ -800,6 +1113,218 @@
           "type": "string"
         }
       }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "list_packages",
+    "title": "List installed packages",
+    "description": "List the packages installed on the NAS: name, ID, version, status (running or stopped) and, unless check_updates is false, the newer version Package Center's catalog offers, from Synology and from any added package source. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "check_updates": {
+          "default": true,
+          "description": "Look up newer versions in the catalog (default true; slower).",
+          "type": "boolean"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "browse_packages",
+    "title": "Browse the Package Center catalog",
+    "description": "Browse Package Center's catalog: Synology's packages and those of the package sources added to Package Center (SynoCommunity, for example), with version, source and whether each is installed. Search by name, ID or description, or by source. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Show only packages whose name, ID or description holds this."
+        },
+        "source": {
+          "type": "string",
+          "description": "Show only packages from a source whose name holds this (`Synology`)."
+        },
+        "include_beta": {
+          "default": false,
+          "description": "Include beta releases (default false).",
+          "type": "boolean"
+        },
+        "offset": {
+          "default": 0,
+          "description": "Skip this many packages.",
+          "type": "integer"
+        },
+        "limit": {
+          "default": 50,
+          "description": "Show at most this many (1–200).",
+          "type": "integer"
+        }
+      }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "list_package_sources",
+    "title": "List package sources",
+    "description": "List the package sources added to Package Center (Settings > Package Sources): name and location. Synology's own source is always there and isn't listed. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "control_package",
+    "title": "Start or stop a package",
+    "description": "Start or stop an installed package, and report its status afterwards. Stopping a package stops what it serves. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "description": "The installed package's ID (or name), as list_packages shows it.",
+          "type": "string"
+        },
+        "action": {
+          "description": "`start` or `stop`.",
+          "enum": [
+            "start",
+            "stop"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "package",
+        "action"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false
+    }
+  },
+  {
+    "name": "update_package",
+    "title": "Update a package",
+    "description": "Update an installed package to the newest version in Package Center's catalog (Synology's or the package source it came from). Follows the download for up to 40 seconds; if it's still downloading, calling again later finishes it. The package restarts during the update. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "description": "The installed package's ID (or name), as list_packages shows it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "install_package",
+    "title": "Install a package",
+    "description": "Install a package from Package Center's catalog (Synology's or an added package source), on the default volume. Follows the download for up to 40 seconds; if it's still downloading, calling again later finishes it. A package that needs a license or settings during installation must be installed in Package Center. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "description": "The package's ID (or name), as browse_packages shows it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "uninstall_package",
+    "title": "Uninstall a package",
+    "description": "Uninstall a package. Refuses one other installed packages depend on. What the package stored in its own folders may be removed with it. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "description": "The installed package's ID (or name), as list_packages shows it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true
+    }
+  },
+  {
+    "name": "add_package_source",
+    "title": "Add a package source",
+    "description": "Add a package source to Package Center (as Settings > Package Sources does), so its packages show in browse_packages and can be installed. Only add a source the user trusts. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "A name for the source (`SynoCommunity`).",
+          "type": "string"
+        },
+        "url": {
+          "description": "The source's location (`https://packages.synocommunity.com`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "delete_package_source",
+    "title": "Delete a package source",
+    "description": "Delete a package source from Package Center. Packages installed from it stay installed but get no more updates from it. Needs a DSM administrator account.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "description": "The source's location or name, as list_package_sources shows it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source"
+      ]
     },
     "annotations": {
       "readOnlyHint": false,

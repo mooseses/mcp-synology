@@ -123,7 +123,10 @@ def test_photos_scan_sees_the_calls() -> None:
     assert calls["Browse.Item"][0] is True
 
 
-@pytest.mark.parametrize("module", ["system", "filestation", "downloadstation", "storage"])
+@pytest.mark.parametrize(
+    "module",
+    ["system", "filestation", "downloadstation", "storage", "containermanager", "packagecenter"],
+)
 def test_the_list_is_what_the_code_calls(module: str) -> None:
     called = _literal_apis(module)
     declared = set(_declared(module))
@@ -194,6 +197,9 @@ def test_check_reports_only_what_the_nas_lacks(path: Path) -> None:
     found = set()
     for name, module in _MODULE_REGISTRY.items():
         if name == "surveillance" and path.stem.endswith("-vdsm"):
+            continue
+        # No captured NAS has Container Manager installed.
+        if name == "containermanager":
             continue
         found |= set(validate_api_requirements(module.MODULE_INFO.required_apis, api_cache))
     assert found == set()

@@ -1062,9 +1062,22 @@ class TestWithheldToolsNotice:
                 "photos": {"enabled": True, "permission": "write"},
                 "storage": {"enabled": True},
                 "surveillance": {"enabled": True, "permission": "write"},
+                "containermanager": {"enabled": True, "permission": "write"},
+                "packagecenter": {"enabled": True, "permission": "write"},
             }
         )
         assert "PERMISSIONS" not in text
+
+    @pytest.mark.parametrize(("module", "tools"), [("containermanager", 13), ("packagecenter", 9)])
+    def test_container_and_package_modules_say_how_to_enable_them(
+        self, module: str, tools: int
+    ) -> None:
+        text = self._instructions(modules={"filestation": {"enabled": True, "permission": "write"}})
+        line = next(x for x in text.splitlines() if f"The {module} module" in x)
+        assert line == (
+            f"- The {module} module ({tools} tools) is not enabled. The user can add `{module}` "
+            "under `modules:` in the mcp-synology config (it needs a DSM administrator account)."
+        )
 
     def test_module_not_enabled_is_named(self) -> None:
         text = self._instructions(modules={"filestation": {"enabled": True, "permission": "write"}})
@@ -2284,7 +2297,9 @@ class TestInstructionComments:
 # +387 by #904's tier 1: copy_files and move_files say to search, count and confirm first for
 # files the user names by a pattern or description
 # (MOVING AND ORGANIZING FILES, which Claude Desktop's chat doesn't deliver).
-PAYLOAD_BUDGET_CHARS = 78_076
+# +347: the PERMISSIONS section names the containermanager and packagecenter modules as not
+# enabled, with how to enable them.
+PAYLOAD_BUDGET_CHARS = 78_423
 
 
 class TestPayloadBudget:

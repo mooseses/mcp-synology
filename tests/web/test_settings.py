@@ -22,6 +22,14 @@ def test_with_nothing_set_it_is_a_local_server_with_no_sign_in() -> None:
     assert settings.problems() == []
 
 
+def test_deleting_and_changing_software_are_held_back_by_default() -> None:
+    assert {
+        "delete_files", "restore_from_recycle_bin", "upload_file", "download_file",
+        "delete_container", "delete_project", "delete_image",
+        "install_package", "uninstall_package", "add_package_source", "delete_package_source",
+    } == DEFAULT_WITHHELD_TOOLS  # fmt: skip
+
+
 def test_every_variable_is_read(tmp_path: Path) -> None:
     settings = HttpSettings.from_env(
         {
