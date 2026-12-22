@@ -63,6 +63,7 @@ async def call(
             ErrorCode.API_NOT_FOUND,
             f"{operation} failed: {api} isn't available on this NAS.",
             retryable=False,
+            suggestion="Check that Package Center is up to date in DSM, then try again.",
         )
     try:
         return await client.request(api, method, version=version, params=params)

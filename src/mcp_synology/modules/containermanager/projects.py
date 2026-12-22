@@ -215,6 +215,7 @@ async def control_project(client: DsmClient, project: str, action: str) -> str:
             ErrorCode.INVALID_PARAMETER,
             "Control project failed: action must be start, stop, restart or build.",
             retryable=False,
+            suggestion="Call control_project again with action start, stop, restart or build.",
             param="action",
             value=action,
             valid=list(PROJECT_ACTIONS),

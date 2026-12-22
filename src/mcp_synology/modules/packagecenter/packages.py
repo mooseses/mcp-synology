@@ -150,6 +150,7 @@ async def control_package(client: DsmClient, package: str, action: str) -> str:
             ErrorCode.INVALID_PARAMETER,
             "Control package failed: action must be start or stop.",
             retryable=False,
+            suggestion="Call control_package again with action start or stop.",
             param="action",
             value=action,
             valid=list(PACKAGE_ACTIONS),
@@ -163,6 +164,7 @@ async def control_package(client: DsmClient, package: str, action: str) -> str:
             ErrorCode.NOT_SUPPORTED,
             f"{operation} failed: {name} can't be started or stopped on its own.",
             retryable=False,
+            suggestion="Tell the user; DSM runs this package itself.",
         )
     if action == "stop":
         await _refuse_own_host(client, operation, pid, name)

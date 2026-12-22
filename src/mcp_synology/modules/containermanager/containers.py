@@ -35,6 +35,7 @@ from mcp_synology.modules.containermanager.helpers import (
     size,
 )
 from mcp_synology.modules.containermanager.own_server import refuse_own_container
+from mcp_synology.modules.params import date_with_zone
 from mcp_synology.modules.write_replies import read_back, unconfirmed
 
 if TYPE_CHECKING:
@@ -53,6 +54,8 @@ def _parse_time(value: object) -> float | None:
         return None
     text = value.rstrip("Z")
     head, _, frac = text.partition(".")
+    if date_with_zone(head):
+        return None
     try:
         parsed = datetime.datetime.fromisoformat(head).replace(tzinfo=datetime.UTC)
     except ValueError:
@@ -104,6 +107,7 @@ async def list_containers(client: DsmClient, *, status: str = "all") -> str:
             ErrorCode.INVALID_PARAMETER,
             f"{operation} failed: status must be all, running or stopped.",
             retryable=False,
+            suggestion="Call list_containers again with status all, running or stopped.",
             param="status",
             value=status,
             valid=["all", "running", "stopped"],
@@ -326,6 +330,7 @@ async def control_container(client: DsmClient, name: str, action: str) -> str:
             ErrorCode.INVALID_PARAMETER,
             "Control container failed: action must be start, stop or restart.",
             retryable=False,
+            suggestion="Call control_container again with action start, stop or restart.",
             param="action",
             value=action,
             valid=list(CONTAINER_ACTIONS),

@@ -8,7 +8,10 @@ import pytest
 import respx
 
 from mcp_synology.core import own_container
+from mcp_synology.core.client import DsmClient
+from mcp_synology.core.client.catalog import ApiCatalog
 from mcp_synology.core.own_container import is_own, on_this_nas, own_container_ids
+from tests.conftest import BASE_URL
 from tests.modules.containermanager.dsm import FakeDsm, err, ok
 
 if TYPE_CHECKING:
@@ -82,6 +85,10 @@ async def test_without_container_manager_it_cannot_be_on_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(own_container, "own_container_ids", lambda: {MINE})
-    with respx.mock(assert_all_called=False):
-        async with FakeDsm([]).client() as client:
+    # No route: a request to DSM fails the test. (FakeDsm.client adds its route to the global
+    # router, which outside its own context keeps it for every later test in the worker.)
+    with respx.mock:
+        client = DsmClient(base_url=BASE_URL)
+        client.apis = ApiCatalog({})
+        async with client:
             assert await on_this_nas(client) is False

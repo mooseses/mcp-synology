@@ -2,7 +2,7 @@
   {
     "name": "list_containers",
     "title": "List containers",
-    "description": "List Container Manager's containers: name, status (with the exit code of one that stopped), how long each has been up, its image, the Compose project it belongs to, and live CPU and memory use. Filter by running or stopped. Needs a DSM administrator account. For one container's ports, mounts, networks and restart policy, use get_container.",
+    "description": "List Container Manager's containers: name, status (with the exit code of one that stopped), how long each has been up, its image, the Compose project it belongs to, and live CPU and memory use. Filter by running or stopped. Needs a DSM administrator account. For one container's ports, mounts, networks and restart policy, use get_container.\n\nThis is the 'test' NAS connection: when the user names one, use these tools only if it's this one. When a request names none, follow whatever the user has set or said that makes one connection the default, or that names which to use for it; otherwise use this one only if it's the only NAS connection, and ask which if there are several. If a call fails, ask the user: don't retry it on another connection.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1127,7 +1127,7 @@
   {
     "name": "list_packages",
     "title": "List installed packages",
-    "description": "List the packages installed on the NAS: name, ID, version, status (running or stopped) and, unless check_updates is false, the newer version Package Center's catalog offers, from Synology and from any added package source. Needs a DSM administrator account.",
+    "description": "List the packages installed on the NAS: name, ID, version, status (running or stopped) and, unless check_updates is false, the newer version Package Center's catalog offers, from Synology and from any added package source. Needs a DSM administrator account.\n\nThis is the 'test' NAS connection: when the user names one, use these tools only if it's this one. When a request names none, follow whatever the user has set or said that makes one connection the default, or that names which to use for it; otherwise use this one only if it's the only NAS connection, and ask which if there are several. If a call fails, ask the user: don't retry it on another connection.",
     "inputSchema": {
       "type": "object",
       "properties": {

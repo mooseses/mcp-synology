@@ -3292,7 +3292,16 @@ class TestRulesInDescriptions:
     discovery tools carry SERVER IDENTITY's connection rule, and on a connection that withholds
     a module's tools, which ones and how to enable them (PERMISSIONS)."""
 
-    MODULES = ("system", "filestation", "photos", "downloadstation", "storage", "surveillance")
+    MODULES = (
+        "system",
+        "filestation",
+        "photos",
+        "downloadstation",
+        "storage",
+        "surveillance",
+        "containermanager",
+        "packagecenter",
+    )
 
     def test_every_module_names_its_discovery_tools(self) -> None:
         from mcp_synology.server.registry import _MODULE_REGISTRY

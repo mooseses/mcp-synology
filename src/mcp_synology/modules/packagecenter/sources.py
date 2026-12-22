@@ -49,6 +49,7 @@ def _check_url(operation: str, url: str) -> str:
             f"{operation} failed: the location must be an http or https address with no user "
             "name in it, such as https://packages.synocommunity.com.",
             retryable=False,
+            suggestion="Ask the user for the source's address as the source publishes it.",
             param="url",
             value=text,
         )
@@ -64,6 +65,7 @@ async def add_package_source(client: DsmClient, name: str, url: str) -> str:
             ErrorCode.INVALID_PARAMETER,
             f"{operation} failed: give the source a name.",
             retryable=False,
+            suggestion="Use the name the source publishes, such as SynoCommunity.",
             param="name",
         )
     existing = await _sources(client, operation)

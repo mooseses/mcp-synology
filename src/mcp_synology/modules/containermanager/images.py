@@ -88,6 +88,7 @@ def _check_image_name(operation: str, repository: str, tag: str) -> tuple[str, s
             ErrorCode.INVALID_PARAMETER,
             f"{operation} failed: give the image's repository, such as nginx or linuxserver/plex.",
             retryable=False,
+            suggestion="Use a repository list_images shows, or the one the user named.",
             param="repository",
             value=repository,
         )
@@ -98,6 +99,7 @@ def _check_image_name(operation: str, repository: str, tag: str) -> tuple[str, s
             ErrorCode.INVALID_PARAMETER,
             f"{operation} failed: the tag can't be empty or hold spaces.",
             retryable=False,
+            suggestion="Leave tag out for latest, or use a tag list_images shows.",
             param="tag",
             value=tag,
         )

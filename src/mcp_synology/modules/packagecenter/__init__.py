@@ -151,6 +151,7 @@ MODULE_INFO = ModuleInfo(
             title="Delete a package source",
         ),
     ],
+    discovery_tools=("list_packages",),
 )
 
 

@@ -104,7 +104,7 @@ class TestListContainers:
 
     async def test_other_dsm_error(self) -> None:
         error = await fake(**{f"{C}/list": err(117)}).fail(list_containers)
-        assert "DSM error 117" in error["message"]
+        assert "code 117" in error["message"]
 
 
 class TestUptime:

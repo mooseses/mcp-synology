@@ -191,6 +191,7 @@ MODULE_INFO = ModuleInfo(
             title="Delete a container image",
         ),
     ],
+    discovery_tools=("list_containers",),
 )
 
 
