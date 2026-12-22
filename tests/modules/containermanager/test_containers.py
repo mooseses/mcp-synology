@@ -5,8 +5,10 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+import httpx
 import pytest
 
+from mcp_synology.core import own_container
 from mcp_synology.modules.containermanager import containers as mod
 from mcp_synology.modules.containermanager.containers import (
     control_container,
@@ -27,6 +29,8 @@ from tests.modules.containermanager.fixtures import (
     NOW,
     RESOURCES,
     container,
+    container_details,
+    details_of,
 )
 
 C = "SYNO.Docker.Container"
@@ -35,7 +39,7 @@ C = "SYNO.Docker.Container"
 def fake(**routes: Any) -> FakeDsm:
     base = {
         (C, "list"): ok(CONTAINERS),
-        (C, "get"): ok(DETAILS),
+        (C, "get"): container_details,
         ("SYNO.Docker.Container.Resource", "get"): ok(RESOURCES),
         ("SYNO.Docker.Container.Log", "get"): ok(LOGS),
     }
@@ -72,6 +76,12 @@ class TestListContainers:
     async def test_a_bad_filter_is_refused(self) -> None:
         error = await fake().fail(list_containers, status="paused")
         assert error["code"] == "invalid_parameter"
+
+    async def test_no_answer_about_resource_use_is_a_note_too(self) -> None:
+        dsm = fake(**{"SYNO.Docker.Container.Resource/get": no_answer})
+        text = await dsm.run(list_containers)
+        assert "Containers (2 of 3 running)" in text
+        assert "CPU and memory: no answer (ReadTimeout)" in text
 
     async def test_without_resource_use_a_note(self) -> None:
         dsm = fake(**{"SYNO.Docker.Container.Resource/get": err(117)})
@@ -163,6 +173,38 @@ class TestGetContainer:
         assert "none published" in text
 
 
+class TestCommand:
+    @pytest.mark.parametrize(
+        ("command", "expected"),
+        [
+            ("cloudflared tunnel run --token eyJhIjoi", "cloudflared tunnel run --token ***"),
+            (
+                "redis-server --requirepass=hunter2 --port 1",
+                "redis-server --requirepass=*** --port 1",
+            ),
+            ("sh -c 'app --api-key \"hunter2 x\" -v'", "sh -c 'app --api-key *** -v'"),
+            ("app DB_PASSWORD=hunter2 go", "app DB_PASSWORD=*** go"),
+            (
+                "['redis-server', '--requirepass', 'hunter2']",
+                "['redis-server', '--requirepass', ***]",
+            ),
+            ("app --no-auth --port 80", "app --no-auth --port 80"),
+            ("nginx -g daemon off;", "nginx -g daemon off;"),
+        ],
+    )
+    async def test_credentials_are_masked(self, command: str, expected: str) -> None:
+        listing = copy.deepcopy(CONTAINERS)
+        listing["containers"][0]["cmd"] = command
+        text = await fake(**{f"{C}/list": ok(listing)}).run(get_container, "web")
+        line = next(row for row in text.splitlines() if row.strip().startswith("Command:"))
+        assert line.split(":", 1)[1].strip() == expected
+        assert "hunter2" not in text and "eyJ" not in text
+
+
+def no_answer(_: dict[str, str]) -> dict[str, Any]:
+    raise httpx.ReadTimeout("")
+
+
 class TestLogs:
     async def test_oldest_first_and_paging(self) -> None:
         dsm = fake()
@@ -216,6 +258,101 @@ class TestControl:
         error = await fake().fail(control_container, "web", "pause")
         assert error["param"] == "action"
 
+    @pytest.mark.parametrize("failure", [ok({}), err(117), no_answer])
+    async def test_a_failed_read_back_is_not_a_failed_action(self, failure: Any) -> None:
+        def listing(_: dict[str, str]) -> dict[str, Any]:
+            if not dsm.calls(C, "restart"):
+                return ok(CONTAINERS)
+            return failure(_) if callable(failure) else failure  # type: ignore[no-any-return]
+
+        dsm = fake(**{f"{C}/restart": ok(), f"{C}/list": listing})
+        text = await dsm.run(control_container, "web", "restart")
+        assert "DSM accepted the restart of web" in text and "list_containers" in text
+
+
+ME = "server0123456789abcdef0123456789"
+
+
+def _own(monkeypatch: pytest.MonkeyPatch, own_id: str = ME, **routes: Any) -> FakeDsm:
+    """The NAS that runs this server, its Tailscale sidecar and another container."""
+    monkeypatch.setattr(own_container, "own_container_ids", lambda: frozenset({own_id}))
+    sidecar = "sidecar0123456789abcdef0123456789"
+    listing = {
+        "containers": [
+            container("server", project="mcp"),
+            container("sidecar", project="mcp"),
+            container("plex"),
+        ]
+    }
+
+    def details(q: dict[str, str]) -> dict[str, Any]:
+        name = q["name"].strip('"')
+        if name == "plex":
+            return ok(details_of(name))
+        network = f"container:{sidecar}" if name == "server" else "bridge"
+        return ok(details_of(name, project="mcp", network=network))
+
+    base = {f"{C}/list": ok(listing), f"{C}/get": details}
+    for action in ("start", "stop", "restart", "delete"):
+        base[f"{C}/{action}"] = ok()
+    return fake(**{**base, **routes})
+
+
+class TestOwnServer:
+    """A remote client can't stop the server it talks through: nothing could start it again."""
+
+    @pytest.mark.parametrize("name", ["server", "sidecar"])
+    @pytest.mark.parametrize("action", ["stop", "restart"])
+    async def test_control_refuses(
+        self, monkeypatch: pytest.MonkeyPatch, name: str, action: str
+    ) -> None:
+        dsm = _own(monkeypatch)
+        error = await dsm.fail(control_container, name, action)
+        assert error["code"] == "not_supported" and "this server" in error["message"]
+        assert not dsm.calls(C, action)
+
+    async def test_the_sidecar_without_a_project(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Without labels, the server's own network mode names the sidecar."""
+        listing = {"containers": [container("server"), container("sidecar"), container("plex")]}
+        network = "container:sidecar0123456789abcdef0123456789"
+        dsm = _own(
+            monkeypatch,
+            **{
+                f"{C}/list": ok(listing),
+                f"{C}/get": lambda q: ok(details_of(q["name"].strip('"'), network=network)),
+            },
+        )
+        error = await dsm.fail(control_container, "sidecar", "stop")
+        assert "this server" in error["message"]
+
+    @pytest.mark.parametrize("labels", [None, {}])
+    async def test_labels_only_in_the_details(
+        self, monkeypatch: pytest.MonkeyPatch, labels: dict[str, str] | None
+    ) -> None:
+        """`Container list` may carry no labels (spec, open item 9). Only the sidecar's ID is
+        known here, as on a NAS with cgroup v2."""
+        bare = [container(n) for n in ("server", "sidecar", "plex")]
+        for c in bare:
+            c["Labels"] = labels
+        dsm = _own(
+            monkeypatch,
+            "sidecar0123456789abcdef0123456789",
+            **{f"{C}/list": ok({"containers": bare})},
+        )
+        error = await dsm.fail(control_container, "server", "stop")
+        assert "this server" in error["message"]
+        assert "Stopped plex" in await dsm.run(control_container, "plex", "stop")
+
+    async def test_delete_refuses(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        dsm = _own(monkeypatch)
+        error = await dsm.fail(delete_container, "server", force=True)
+        assert "this server" in error["message"] and not dsm.calls(C, "delete")
+
+    async def test_others_and_start_go_through(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        dsm = _own(monkeypatch)
+        assert "Restarted plex" in await dsm.run(control_container, "plex", "restart")
+        assert "already running" in await dsm.run(control_container, "sidecar", "start")
+
 
 class TestDelete:
     async def test_delete_keeping_settings(self) -> None:
@@ -228,7 +365,8 @@ class TestDelete:
     async def test_running_needs_force(self) -> None:
         listing = copy.deepcopy(CONTAINERS)
         listing["containers"].append(container("solo"))
-        dsm = fake(**{f"{C}/list": ok(listing), f"{C}/delete": ok()})
+        dsm = fake(**{f"{C}/list": ok(listing), f"{C}/get": ok(details_of("solo")),
+                      f"{C}/delete": ok()})  # fmt: skip
         error = await dsm.fail(delete_container, "solo")
         assert error["param"] == "force"
         text = await dsm.run(delete_container, "solo", force=True)
@@ -238,4 +376,21 @@ class TestDelete:
         dsm = fake()
         error = await dsm.fail(delete_container, "web", force=True)
         assert "belongs to the project 'site'" in error["message"]
+        assert not dsm.calls(C, "delete")
+
+    async def test_the_project_is_read_from_the_details(self) -> None:
+        """A list without labels must not read as "no project" (spec, open item 9)."""
+        listing = copy.deepcopy(CONTAINERS)
+        for c in listing["containers"]:
+            c.pop("Labels")
+        dsm = fake(**{f"{C}/list": ok(listing), f"{C}/delete": ok()})
+        error = await dsm.fail(delete_container, "web", force=True)
+        assert "belongs to the project 'site'" in error["message"]
+        assert not dsm.calls(C, "delete")
+
+    @pytest.mark.parametrize("reply", [ok({}), ok({"details": {"Config": {"Env": []}}})])
+    async def test_refuses_when_the_project_cannot_be_read(self, reply: Any) -> None:
+        dsm = fake(**{f"{C}/get": reply, f"{C}/delete": ok()})
+        error = await dsm.fail(delete_container, "plex")
+        assert "whether plex belongs to a project" in error["message"]
         assert not dsm.calls(C, "delete")

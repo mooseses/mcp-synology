@@ -46,6 +46,17 @@ def register(rt: "ModuleRuntime[None]", registrar: "ToolRegistrar") -> None:
         return await control_project(client, project, action)
 
     @registrar.tool("delete_project")
-    async def tool_delete_project(project: Annotated[str, _PROJECT]) -> str:
+    async def tool_delete_project(
+        project: Annotated[str, _PROJECT],
+        delete_content: Annotated[
+            bool,
+            Field(
+                description=(
+                    "Also delete the files in the project's folder on the NAS: its compose file "
+                    "and maybe the data beside it (default false)."
+                )
+            ),
+        ] = False,
+    ) -> str:
         client = await rt.client()
-        return await delete_project(client, project)
+        return await delete_project(client, project, delete_content=delete_content)

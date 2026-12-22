@@ -85,7 +85,8 @@ MODULE_INFO = ModuleInfo(
             name="control_package",
             description=(
                 "Start or stop an installed package, and report its status afterwards. "
-                "Stopping a package stops what it serves." + _ADMIN
+                "Stopping a package stops what it serves. Refuses to stop Container Manager "
+                "when this server runs in it." + _ADMIN
             ),
             permission_tier=PermissionTier.WRITE,
             annotations=_ANNO_CONTROL,
@@ -95,9 +96,10 @@ MODULE_INFO = ModuleInfo(
             name="update_package",
             description=(
                 "Update an installed package to the newest version in Package Center's catalog "
-                "(Synology's or the package source it came from). Follows the download for up to "
-                "40 seconds; if it's still downloading, calling again later finishes it. The "
-                "package restarts during the update." + _ADMIN
+                "(Synology's or the package source it came from), never to another publisher's "
+                "package of the same ID. Follows the download for up to 40 seconds; if it's "
+                "still downloading, calling again later finishes it. The package restarts during "
+                "the update." + _ADMIN
             ),
             permission_tier=PermissionTier.WRITE,
             annotations=_ANNO_DOWNLOAD,
@@ -109,8 +111,8 @@ MODULE_INFO = ModuleInfo(
                 "Install a package from Package Center's catalog (Synology's or an added package "
                 "source), on the default volume. Follows the download for up to 40 seconds; if "
                 "it's still downloading, calling again later finishes it. A package that needs a "
-                "license or settings during installation must be installed in Package Center."
-                + _ADMIN
+                "license or settings during installation must be installed in Package Center, and "
+                "the packages it depends on must be installed first." + _ADMIN
             ),
             permission_tier=PermissionTier.WRITE,
             annotations=_ANNO_DOWNLOAD,
@@ -119,8 +121,9 @@ MODULE_INFO = ModuleInfo(
         ToolInfo(
             name="uninstall_package",
             description=(
-                "Uninstall a package. Refuses one other installed packages depend on. What the "
-                "package stored in its own folders may be removed with it." + _ADMIN
+                "Uninstall a package. Refuses one DSM links with another installed package, "
+                "since one may need the other, and Container Manager when this server runs in it. "
+                "What the package stored in its own folders may be removed with it." + _ADMIN
             ),
             permission_tier=PermissionTier.WRITE,
             annotations=_ANNO_DESTRUCTIVE,

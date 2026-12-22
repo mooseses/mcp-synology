@@ -138,10 +138,32 @@ PROJECT = {
 
 IMAGES = {
     "images": [
-        {"repository": "webimg", "tags": ["latest"], "size": 50509416, "created": 1745034718,
-         "upgradable": True},
-        {"repository": "caddy", "tags": ["alpine"], "size": 1024, "created": 1745034718,
-         "upgradable": False},
+        {"id": "sha256:aa", "repository": "webimg", "tags": ["latest"], "size": 50509416,
+         "created": 1745034718, "upgradable": True},
+        {"id": "sha256:bb", "repository": "caddy", "tags": ["alpine"], "size": 1024,
+         "created": 1745034718, "upgradable": False},
     ],
     "total": 2,
 }  # fmt: skip
+
+
+def details_of(name: str, *, project: str = "", network: str = "bridge") -> dict[str, Any]:
+    """`Container get`'s reply for a container with only what the guards read."""
+    labels = {"com.docker.compose.project": project} if project else {}
+    return {
+        "details": {
+            "Id": f"{name}0123456789abcdef0123456789",
+            "Config": {"Labels": labels},
+            "HostConfig": {"NetworkMode": network},
+        }
+    }
+
+
+def container_details(query: dict[str, str]) -> dict[str, Any]:
+    """`Container get` by name: web in full, any other listed container as `details_of`."""
+    name = query["name"].strip('"')
+    if name == "web":
+        return {"success": True, "data": DETAILS}
+    listed = next(c for c in CONTAINERS["containers"] if c["name"] == name)  # type: ignore[attr-defined]
+    project = listed["Labels"].get("com.docker.compose.project", "")
+    return {"success": True, "data": details_of(name, project=project)}

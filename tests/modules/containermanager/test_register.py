@@ -18,6 +18,7 @@ from tests.modules.containermanager.fixtures import (
     LOGS,
     PROJECT,
     PROJECTS,
+    container_details,
 )
 
 READ = {"list_containers", "get_container", "get_container_logs", "get_container_usage",
@@ -40,6 +41,9 @@ def test_module_info() -> None:
     assert {n for n, t in tiers.items() if t is PermissionTier.WRITE} == WRITE
     assert all("administrator" in t.description for t in MODULE_INFO.tools)
     deletes = [t for t in MODULE_INFO.tools if t.name.startswith("delete_")]
+    # A build creates the containers again: what they stored outside their mounts is lost.
+    deletes += [t for t in MODULE_INFO.tools if t.name == "control_project"]
+    assert len(deletes) == 4
     assert all(t.annotations and t.annotations.destructive_hint for t in deletes)
 
 
@@ -66,7 +70,7 @@ async def test_registers_only_allowed_tools() -> None:
         ("list_images", {}, "Images (2)"),
         ("control_container", {"name": "web", "action": "restart"}, "Restarted web"),
         ("control_project", {"project": "site", "action": "start"}, "Started the project site"),
-        ("pull_image", {"repository": "nginx"}, "Pulled nginx:latest"),
+        ("pull_image", {"repository": "nginx"}, "nginx:latest"),
         ("delete_container", {"name": "plex"}, "Deleted the container plex"),
         ("delete_project", {"project": "Media"}, "Media"),
         ("delete_image", {"repository": "caddy", "tag": "alpine"}, "caddy:alpine"),
@@ -77,7 +81,7 @@ async def test_tool_through_the_server(name: str, args: dict[str, object], expec
     dsm = FakeDsm(
         APIS,
         {
-            (c, "list"): ok(CONTAINERS), (c, "get"): ok({}), (c, "restart"): ok(),
+            (c, "list"): ok(CONTAINERS), (c, "get"): container_details, (c, "restart"): ok(),
             (c, "delete"): ok(), ("SYNO.Docker.Container.Log", "get"): ok(LOGS),
             ("SYNO.Docker.Container.Resource", "get"): ok({"resources": []}),
             (p, "list"): ok(PROJECTS), (p, "get"): ok(PROJECT), (p, "start"): ok(),

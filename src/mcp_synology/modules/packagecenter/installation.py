@@ -5,17 +5,23 @@ the package (``Installation install`` with the catalog row's link and checksum, 
 ``Installation status``), then installs the downloaded file (``Installation.Download check``
 names it, ``Installation install`` with its path). Some DSM versions install at the end of
 the first step; the installed version is read again after it, and the second step is sent
-only when it's still needed.
+only when it's still needed. A download that ended after a call handed it off is installed by
+the next call.
 """
 
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, NoReturn
+
+import httpx
+from mcp.server.mcpserver.exceptions import ToolError
 
 from mcp_synology.core.dsm_values import as_dict, dsm_str
 from mcp_synology.core.errors import ErrorCode, SynologyError
 from mcp_synology.core.formatting import error_response, format_status
+from mcp_synology.core.transport_errors import failure
 from mcp_synology.modules.packagecenter.helpers import (
     DOWNLOAD_API,
     INSTALL_API,
@@ -25,10 +31,15 @@ from mcp_synology.modules.packagecenter.helpers import (
     find_in_catalog,
     find_installed,
     installed_packages,
+    linked_packages,
     newer,
+    other_sources,
+    own_offer,
     package_id,
+    refuse_non_admin,
     source_of,
 )
+from mcp_synology.modules.write_replies import read_back, unconfirmed
 
 if TYPE_CHECKING:
     from mcp_synology.core.client import DsmClient
@@ -36,6 +47,9 @@ if TYPE_CHECKING:
 # How long a call follows a download before handing it off: under an MCP client's usual 60 s.
 DOWNLOAD_WAIT = 40.0
 DOWNLOAD_INTERVAL = 2.0
+# One status read's own limit, and how many may fail in a row: the download goes on without them.
+STATUS_WAIT = 10.0
+STATUS_FAILURES = 3
 
 
 def _task_id(pid: str) -> str:
@@ -59,40 +73,100 @@ def _download_params(row: dict[str, Any], operation: str) -> dict[str, Any]:
     }
 
 
-async def _status(client: DsmClient, task_id: str) -> dict[str, Any] | None:
-    """The download task's status, or None when DSM has no such task."""
+@dataclass
+class _Download:
+    """A download as its task's status last showed it; ``unread`` says why the last read
+    failed, if it did."""
+
+    task_id: str
+    status: dict[str, Any] = field(default_factory=dict)
+    unread: str = ""
+
+    @property
+    def finished(self) -> bool:
+        return not self.unread and self.status.get("finished") is True
+
+    @property
+    def failed(self) -> bool:
+        return self.finished and self.status.get("success") is False
+
+    async def read(self, client: DsmClient, operation: str) -> None:
+        params = {"task_id": dsm_str(self.task_id)}
+        try:
+            # The API written out: tests/modules/filestation/test_batch.py checks that no status
+            # read outside File Station could be one of its tasks'.
+            data = await client.request(
+                "SYNO.Core.Package.Installation", "status", version=1, params=params,
+                read_timeout=STATUS_WAIT,
+            )  # fmt: skip
+            self.status, self.unread = as_dict(data), ""
+        except SynologyError as e:
+            if e.code == 105:
+                refuse_non_admin(operation)
+            self.unread = failure(e)
+        except httpx.TransportError as e:
+            self.unread = type(e).__name__
+
+
+async def _is_this_version(
+    client: DsmClient, operation: str, download: _Download, row: dict[str, Any]
+) -> bool:
+    """Whether a download that ended before this call is of the catalog row's version: DSM keeps
+    one task per package, so an earlier version's may still be there. Only a link or a version
+    that differs says it isn't."""
+    link = download.status.get("remote_link")
+    if link and row.get("link") and link != row["link"]:
+        return False
+    params = {"taskid": dsm_str(download.task_id)}
     try:
-        return as_dict(
-            await client.request(
-                "SYNO.Core.Package.Installation",
-                "status",
-                version=1,
-                params={"task_id": dsm_str(task_id)},
-            )
-        )
-    except SynologyError:
-        return None
+        checked = as_dict(await call(client, operation, DOWNLOAD_API, "check", params))
+    except (ToolError, httpx.TransportError):
+        return False  # nothing to install from: it's downloaded again
+    return bool(checked.get("filename")) and checked.get("version") in (None, row.get("version"))
 
 
-async def _download(
-    client: DsmClient, operation: str, row: dict[str, Any], kind: str
-) -> tuple[str, dict[str, Any]]:
-    """Start (or pick up) the download; ``(task_id, last status)``."""
-    pid = package_id(row)
-    task_id = _task_id(pid)
-    status = await _status(client, task_id)
-    if status is None or status.get("finished") is True:
+async def _download(client: DsmClient, operation: str, row: dict[str, Any], kind: str) -> _Download:
+    """Start the download, or pick up one already running or done, and follow it."""
+    download = _Download(_task_id(package_id(row)))
+    # DSM's code for "no such task" isn't captured (spec, open item 1): any error here starts
+    # the download, and one after the start is never read as the download's end.
+    await download.read(client, operation)
+    if download.finished and (
+        download.failed or not await _is_this_version(client, operation, download, row)
+    ):
+        download.status = {}
+    if download.unread or not download.status:
         started = as_dict(
             await call(client, operation, INSTALL_API, "install", _download_params(row, kind))
         )
-        task_id = str(started.get("taskid") or started.get("task_id") or task_id)
-        status = started
+        task_id = str(started.get("taskid") or started.get("task_id") or download.task_id)
+        download = _Download(task_id, started)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + DOWNLOAD_WAIT
-    while status.get("finished") is not True and loop.time() < deadline:
+    failures = 0
+    while not download.finished and failures < STATUS_FAILURES and loop.time() < deadline:
         await asyncio.sleep(DOWNLOAD_INTERVAL)
-        status = await _status(client, task_id) or {"finished": True}
-    return task_id, status
+        await download.read(client, operation)
+        failures = failures + 1 if download.unread else 0
+    return download
+
+
+def _refuse_missing_dependencies(
+    operation: str, name: str, row: dict[str, Any], installed: list[dict[str, Any]]
+) -> None:
+    """Refuse a package that needs others the NAS doesn't have: DSM installs only the one asked
+    for, which then doesn't run."""
+    missing = linked_packages(row, "deppkgs") - {package_id(p) for p in installed}
+    if missing:
+        error_response(
+            ErrorCode.INVALID_PARAMETER,
+            f"{operation} failed: {name} needs {', '.join(sorted(missing))}, not installed on "
+            "this NAS.",
+            retryable=False,
+            param="package",
+            suggestion="Install what it needs first (install_package, or Package Center on the "
+            "NAS), if that's what the user wants.",
+        )
 
 
 def _progress(status: dict[str, Any]) -> str:
@@ -136,51 +210,76 @@ async def _install_downloaded(
     await call(client, operation, INSTALL_API, "install", params)
 
 
+def _version_in(packages: list[dict[str, Any]], pid: str) -> str | None:
+    return next((str(p.get("version") or "") for p in packages if package_id(p) == pid), None)
+
+
 async def _version_now(client: DsmClient, operation: str, pid: str) -> str | None:
-    for p in await installed_packages(client, operation):
-        if package_id(p) == pid:
-            return str(p.get("version") or "")
-    return None
+    return _version_in(await installed_packages(client, operation), pid)
 
 
-def _handed_off(name: str, status: dict[str, Any], again: str) -> str:
+def _handed_off(name: str, download: _Download, again: str) -> str:
+    if download.unread:
+        return format_status(
+            f"The status of {name}'s download couldn't be read ({download.unread}), so it isn't "
+            "known whether it ended, and nothing was installed by this call. Check list_packages "
+            f"and Package Center's own page before running {again} again.",
+            success=False,
+        )
     return format_status(
-        f"{name} is still downloading in Package Center{_progress(status)}. The download goes "
-        f"on without this call; run {again} again in a minute to finish."
+        f"{name} is still downloading in Package Center{_progress(download.status)}. The "
+        f"download goes on without this call; run {again} again in a minute to finish."
+    )
+
+
+def _refuse_failed_download(operation: str, what: str) -> NoReturn:
+    error_response(
+        ErrorCode.DSM_ERROR,
+        f"{operation} failed: DSM couldn't download {what}.",
+        retryable=False,
+        suggestion="Check Package Center's own page for the reason.",
+    )
+
+
+def _no_offer(name: str, sources: list[str]) -> str:
+    if not sources:
+        return format_status(
+            f"{name} isn't in Package Center's catalog (it may come from a source that was "
+            "removed, or was installed by hand), so it can't be updated from here."
+        )
+    return format_status(
+        f"Package Center's catalog offers {name} from {', '.join(sources)}, but not in a way "
+        "that shows it's by the installed package's own publisher, so nothing was changed. The "
+        "user can compare them in Package Center.",
+        success=False,
     )
 
 
 async def update_package(client: DsmClient, package: str) -> str:
     operation = "Update package"
-    installed = find_installed(operation, await installed_packages(client, operation), package)
+    packages = await installed_packages(client, operation)
+    installed = find_installed(operation, packages, package)
     pid, name, current = package_id(installed), display_name(installed), installed.get("version")
-    row = next(
-        (r for r in await catalog(client, operation)
-         if package_id(r) == pid and not r.get("beta")),
-        None,
-    )  # fmt: skip
+    rows = await catalog(client, operation)
+    row = own_offer(rows, installed)
     if row is None:
-        return format_status(
-            f"{name} isn't in Package Center's catalog (it may come from a source that was "
-            "removed, or was installed by hand), so it can't be updated from here."
-        )
+        return _no_offer(name, other_sources(rows, installed))
     target = str(row.get("version") or "")
     if not newer(target, current):
         return format_status(f"{name} {current} is up to date; nothing was changed.")
-    task_id, status = await _download(client, operation, row, "upgrade")
-    if status.get("finished") is not True:
-        return _handed_off(name, status, "update_package")
-    if status.get("success") is False:
-        error_response(
-            ErrorCode.DSM_ERROR,
-            f"{operation} failed: DSM couldn't download {name} {target}.",
-            retryable=False,
-            suggestion="Check Package Center's own page for the reason.",
-        )
+    _refuse_missing_dependencies(operation, name, row, packages)
+    download = await _download(client, operation, row, "upgrade")
+    if download.failed:
+        _refuse_failed_download(operation, f"{name} {target}")
     if newer(target, await _version_now(client, operation, pid)):
-        await _install_downloaded(client, operation, row, task_id, "upgrade")
-    now = await _version_now(client, operation, pid)
-    if newer(target, now):
+        if not download.finished:
+            return _handed_off(name, download, "update_package")
+        await _install_downloaded(client, operation, row, download.task_id, "upgrade")
+    after = await read_back(installed_packages(client, operation))
+    if after is None:
+        return unconfirmed(f"the update of {name} to {target}", "list_packages")
+    now = _version_in(after, pid)
+    if newer(target, now) or now is None:
         return format_status(
             f"DSM accepted the update of {name} to {target}, but {now or 'no version'} is "
             "listed: it may still be installing. Check list_packages in a while.",
@@ -209,19 +308,18 @@ async def install_package(client: DsmClient, package: str) -> str:
     if any(package_id(p) == pid for p in installed):
         return format_status(f"{name} is already installed; use update_package for a newer "
                              "version.")  # fmt: skip
-    task_id, status = await _download(client, operation, row, "install")
-    if status.get("finished") is not True:
-        return _handed_off(name, status, "install_package")
-    if status.get("success") is False:
-        error_response(
-            ErrorCode.DSM_ERROR,
-            f"{operation} failed: DSM couldn't download {name}.",
-            retryable=False,
-            suggestion="Check Package Center's own page for the reason.",
-        )
+    _refuse_missing_dependencies(operation, name, row, installed)
+    download = await _download(client, operation, row, "install")
+    if download.failed:
+        _refuse_failed_download(operation, name)
     if await _version_now(client, operation, pid) is None:
-        await _install_downloaded(client, operation, row, task_id, "install")
-    now = await _version_now(client, operation, pid)
+        if not download.finished:
+            return _handed_off(name, download, "install_package")
+        await _install_downloaded(client, operation, row, download.task_id, "install")
+    after = await read_back(installed_packages(client, operation))
+    if after is None:
+        return unconfirmed(f"the installation of {name}", "list_packages")
+    now = _version_in(after, pid)
     if now is None:
         return format_status(
             f"DSM accepted the installation of {name}, but it isn't listed yet: it may still be "

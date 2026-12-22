@@ -18,18 +18,22 @@ modules:
     # otherwise.
     permission: read
 
+  # The two modules below need a DSM administrator account, unlike the account docs/http.md
+  # section 2 creates: whoever signs in to this server then acts on the NAS as an administrator.
+  # Read docs/http.md section 7 before enabling one, and start with permission: read.
+
   # Container Manager (Docker): read lists containers, projects, images, logs and resource use;
   # write adds starting, stopping, restarting and rebuilding containers and projects, and
   # pulling images. Deleting containers, projects and images stays held back over HTTP unless
-  # HTTP_WITHHELD_TOOLS says otherwise. Needs a DSM administrator account.
+  # HTTP_WITHHELD_TOOLS says otherwise.
   containermanager:
-    enabled: true
-    permission: write
+    enabled: false
+    permission: read
 
   # Package Center: read lists installed packages with their updates, the catalog (added
   # package sources included) and the sources; write adds starting, stopping and updating
   # packages. Installing, uninstalling and adding or removing package sources stay held back
-  # over HTTP unless HTTP_WITHHELD_TOOLS says otherwise. Needs a DSM administrator account.
+  # over HTTP unless HTTP_WITHHELD_TOOLS says otherwise.
   packagecenter:
-    enabled: true
-    permission: write
+    enabled: false
+    permission: read

@@ -22,7 +22,8 @@ from mcp_synology.modules.runtime import ModuleRuntime
 if TYPE_CHECKING:
     from mcp_synology.modules import RegisterContext
 
-# Starting, stopping or rebuilding interrupts what a container serves, but can be undone.
+# Starting, stopping or restarting interrupts what a container serves, but can be undone. A
+# project's build can't: what its containers stored outside their mounts goes with them.
 _ANNO_CONTROL = ToolAnnotations(read_only_hint=False, destructive_hint=False)
 # A pull reaches out to a registry on the internet.
 _ANNO_PULL = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
@@ -61,7 +62,8 @@ MODULE_INFO = ModuleInfo(
             name="get_container",
             description=(
                 "Get one container's details: status, start and finish times, restart count, "
-                "image and image ID, project, command, restart policy, published ports, "
+                "image and image ID, project, command (with values of options named like "
+                "credentials masked), restart policy, published ports, "
                 "networks with addresses, mounts, memory limit, whether it's privileged, and "
                 "the names (never the values) of its environment variables." + _ADMIN
             ),
@@ -122,7 +124,8 @@ MODULE_INFO = ModuleInfo(
             description=(
                 "Start, stop or restart a container, and report its status afterwards. "
                 "Stopping interrupts whatever the container serves. A container that belongs "
-                "to a project is better started and stopped with control_project." + _ADMIN
+                "to a project is better started and stopped with control_project. Refuses to "
+                "stop or restart the container this server itself runs in." + _ADMIN
             ),
             permission_tier=PermissionTier.WRITE,
             annotations=_ANNO_CONTROL,
@@ -134,11 +137,13 @@ MODULE_INFO = ModuleInfo(
                 "Start, stop, restart or build a Container Manager project (Docker Compose), "
                 "and report its status afterwards. Build creates the project's containers again "
                 "from its compose file and the images on the NAS: use it after editing the "
-                "compose file or pulling a newer image. Stopping interrupts what the project "
-                "serves." + _ADMIN
+                "compose file or pulling a newer image. What the containers stored outside "
+                "their mounted folders and volumes is lost in a build, so confirm it with the "
+                "user first. Stopping interrupts what the project serves. Refuses to stop, "
+                "restart or build the project this server itself runs in." + _ADMIN
             ),
             permission_tier=PermissionTier.WRITE,
-            annotations=_ANNO_CONTROL,
+            annotations=_ANNO_DESTRUCTIVE,
             title="Start, stop, restart or build a project",
         ),
         ToolInfo(
@@ -168,7 +173,8 @@ MODULE_INFO = ModuleInfo(
             name="delete_project",
             description=(
                 "Delete a stopped Container Manager project (Docker Compose) from Container "
-                "Manager. Refuses a running project." + _ADMIN
+                "Manager. Refuses a running project. The files in its folder are kept unless "
+                "delete_content is true." + _ADMIN
             ),
             permission_tier=PermissionTier.WRITE,
             annotations=_ANNO_DESTRUCTIVE,

@@ -10,6 +10,7 @@ from mcp_synology.core.dsm_values import as_dict, dicts, dsm_str
 from mcp_synology.core.errors import ErrorCode
 from mcp_synology.core.formatting import error_response, format_status, format_table
 from mcp_synology.modules.packagecenter.helpers import FEED_API, call
+from mcp_synology.modules.write_replies import read_back, unconfirmed
 
 if TYPE_CHECKING:
     from mcp_synology.core.client import DsmClient
@@ -71,7 +72,9 @@ async def add_package_source(client: DsmClient, name: str, url: str) -> str:
     await call(
         client, operation, FEED_API, "add", {"name": dsm_str(label), "feed": dsm_str(location)}
     )
-    after = await _sources(client, operation)
+    after = await read_back(_sources(client, operation))
+    if after is None:
+        return unconfirmed(f"the new package source {location}", "list_package_sources")
     if not any(_url(s).rstrip("/") == location.rstrip("/") for s in after):
         return format_status(
             f"DSM accepted the new source, but {location} isn't listed.", success=False
@@ -112,7 +115,11 @@ async def delete_package_source(client: DsmClient, source: str) -> str:
         client, operation, FEED_API, "delete",
         {"list": json.dumps([{"name": entry.get("name"), "feed": _url(entry)}])},
     )  # fmt: skip
-    after = await _sources(client, operation)
+    after = await read_back(_sources(client, operation))
+    if after is None:
+        return unconfirmed(
+            f"the delete of the package source {_url(entry)}", "list_package_sources"
+        )
     if any(_url(s) == _url(entry) for s in after):
         return format_status(
             f"DSM accepted the delete, but {_url(entry)} is still listed.", success=False

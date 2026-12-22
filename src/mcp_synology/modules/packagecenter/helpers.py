@@ -11,9 +11,12 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
+import httpx
+
 from mcp_synology.core.dsm_values import as_dict, dicts, dsm_str
 from mcp_synology.core.errors import ErrorCode, SynologyError
 from mcp_synology.core.formatting import error_response, synology_error_response
+from mcp_synology.core.transport_errors import failure
 
 if TYPE_CHECKING:
     from mcp_synology.core.client import DsmClient
@@ -32,7 +35,8 @@ ADMIN_SUGGESTION = (
 )
 
 # What list_packages asks DSM to add to each package.
-ADDITIONAL = ["status", "startable", "dependent_packages", "install_type", "maintainer"]
+ADDITIONAL = ["status", "startable", "dependent_packages", "install_type", "maintainer",
+              "distributor"]  # fmt: skip
 
 
 def refuse_non_admin(operation: str) -> None:
@@ -111,8 +115,13 @@ async def catalog_or_note(client: DsmClient, notes: list[str]) -> list[dict[str,
             )
         )  # fmt: skip
     except SynologyError as e:
-        notes.append(f"available updates: Package Center's catalog couldn't be read (DSM error "
-                     f"{e.code})")  # fmt: skip
+        notes.append(f"available updates: Package Center's catalog couldn't be read ({failure(e)})")
+        return None
+    except httpx.TransportError as e:
+        # DSM asks every package source for the catalog, so one slow source holds it up.
+        notes.append(
+            f"available updates: no answer from Package Center's catalog ({type(e).__name__})"
+        )
         return None
     return dicts(data.get("packages")) + [
         {**r, "beta": True} for r in dicts(data.get("beta_packages"))
@@ -173,15 +182,26 @@ def status_of(package: dict[str, Any]) -> str:
 _PARTS = re.compile(r"\d+")
 
 
-def version_key(version: object) -> tuple[int, ...]:
-    """'1.41.3.9314-72009314' → (1, 41, 3, 9314, 72009314): DSM's versions compare by their
-    numbers, the build after the hyphen last."""
-    return tuple(int(p) for p in _PARTS.findall(str(version or "")))
+def _numbers(text: str) -> tuple[int, ...]:
+    """The numbers of a version, without the zeros at its end, so 1.2 and 1.2.0 are equal."""
+    numbers = [int(p) for p in _PARTS.findall(text)]
+    while numbers and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers)
+
+
+def version_key(version: object) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """'1.41.3.9314-72009314' → ((1, 41, 3, 9314), (72009314,)): the version, then the build
+    after the first hyphen. Kept apart: in one row of numbers, 1.2-0600's build would be
+    compared with 1.2.1-0500's third number."""
+    number, _, build = str(version or "").partition("-")
+    return _numbers(number), _numbers(build)
 
 
 def newer(candidate: object, installed: object) -> bool:
-    a, b = version_key(candidate), version_key(installed)
-    return bool(a) and bool(b) and a > b
+    if not _PARTS.search(str(candidate or "")) or not _PARTS.search(str(installed or "")):
+        return False
+    return version_key(candidate) > version_key(installed)
 
 
 def source_of(row: dict[str, Any]) -> str:
@@ -194,3 +214,63 @@ def source_of(row: dict[str, Any]) -> str:
     if row.get("thirdparty") or row.get("is_thirdparty"):
         return "other source"
     return "Synology"
+
+
+def _publisher_fields(row: dict[str, Any]) -> dict[str, str]:
+    """The maintainer and distributor a package names, from a catalog row or an installed one."""
+    additional = as_dict(row.get("additional"))
+    found = {k: str(additional.get(k) or row.get(k) or "").strip().casefold()
+             for k in ("maintainer", "distributor")}  # fmt: skip
+    return {k: v for k, v in found.items() if v}
+
+
+def _same_publisher(row: dict[str, Any], installed: dict[str, Any]) -> bool | None:
+    """Whether a catalog row is by the installed package's publisher; None when the two name
+    nothing that can be compared."""
+    theirs, ours = _publisher_fields(row), _publisher_fields(installed)
+    shared = theirs.keys() & ours.keys()
+    return all(theirs[k] == ours[k] for k in shared) if shared else None
+
+
+def own_offer(rows: list[dict[str, Any]], installed: dict[str, Any]) -> dict[str, Any] | None:
+    """The catalog row an installed package updates from: the highest stable version its own
+    publisher offers, or None. DSM doesn't say which source a package came from, and any added
+    source can offer a package under any ID, so a row by another publisher never counts, and
+    neither do rows from several sources when nothing tells which is the package's own.
+    Of several rows by the publisher, Synology's goes first: DSM checks its signature."""
+    pid = package_id(installed)
+    offers = [r for r in rows if package_id(r) == pid and not r.get("beta")]
+    own = [r for r in offers if _same_publisher(r, installed) is True]
+    own = [r for r in own if source_of(r) == "Synology"] or own
+    if not own:
+        own = [r for r in offers if _same_publisher(r, installed) is None]
+    if len({source_of(r) for r in own}) != 1:
+        return None
+    return max(own, key=lambda r: version_key(r.get("version")))
+
+
+def other_sources(
+    rows: list[dict[str, Any]], installed: dict[str, Any], *, newer_only: bool = False
+) -> list[str]:
+    """The sources whose stable catalog rows share an installed package's ID, or only those
+    with a newer version than the installed one."""
+    pid, current = package_id(installed), installed.get("version")
+    return sorted(
+        {
+            source_of(r)
+            for r in rows
+            if package_id(r) == pid
+            and not r.get("beta")
+            and (not newer_only or newer(r.get("version"), current))
+        }
+    )
+
+
+def linked_packages(row: dict[str, Any], key: str) -> set[str]:
+    """The package IDs under ``key``: a dict keyed by ID, or a list of IDs."""
+    value = as_dict(row.get("additional")).get(key) or row.get(key)
+    if isinstance(value, dict):
+        return {str(k) for k in value}
+    if isinstance(value, list):
+        return {str(v) for v in value if isinstance(v, str)}
+    return set()

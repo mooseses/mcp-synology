@@ -26,7 +26,7 @@
   {
     "name": "get_container",
     "title": "Get container details",
-    "description": "Get one container's details: status, start and finish times, restart count, image and image ID, project, command, restart policy, published ports, networks with addresses, mounts, memory limit, whether it's privileged, and the names (never the values) of its environment variables. Needs a DSM administrator account.",
+    "description": "Get one container's details: status, start and finish times, restart count, image and image ID, project, command (with values of options named like credentials masked), restart policy, published ports, networks with addresses, mounts, memory limit, whether it's privileged, and the names (never the values) of its environment variables. Needs a DSM administrator account.",
     "inputSchema": {
       "type": "object",
       "properties": {

@@ -71,7 +71,7 @@
   {
     "name": "control_package",
     "title": "Start or stop a package",
-    "description": "Start or stop an installed package, and report its status afterwards. Stopping a package stops what it serves. Needs a DSM administrator account.",
+    "description": "Start or stop an installed package, and report its status afterwards. Stopping a package stops what it serves. Refuses to stop Container Manager when this server runs in it. Needs a DSM administrator account.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -101,7 +101,7 @@
   {
     "name": "update_package",
     "title": "Update a package",
-    "description": "Update an installed package to the newest version in Package Center's catalog (Synology's or the package source it came from). Follows the download for up to 40 seconds; if it's still downloading, calling again later finishes it. The package restarts during the update. Needs a DSM administrator account.",
+    "description": "Update an installed package to the newest version in Package Center's catalog (Synology's or the package source it came from), never to another publisher's package of the same ID. Follows the download for up to 40 seconds; if it's still downloading, calling again later finishes it. The package restarts during the update. Needs a DSM administrator account.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -123,7 +123,7 @@
   {
     "name": "install_package",
     "title": "Install a package",
-    "description": "Install a package from Package Center's catalog (Synology's or an added package source), on the default volume. Follows the download for up to 40 seconds; if it's still downloading, calling again later finishes it. A package that needs a license or settings during installation must be installed in Package Center. Needs a DSM administrator account.",
+    "description": "Install a package from Package Center's catalog (Synology's or an added package source), on the default volume. Follows the download for up to 40 seconds; if it's still downloading, calling again later finishes it. A package that needs a license or settings during installation must be installed in Package Center, and the packages it depends on must be installed first. Needs a DSM administrator account.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -145,7 +145,7 @@
   {
     "name": "uninstall_package",
     "title": "Uninstall a package",
-    "description": "Uninstall a package. Refuses one other installed packages depend on. What the package stored in its own folders may be removed with it. Needs a DSM administrator account.",
+    "description": "Uninstall a package. Refuses one DSM links with another installed package, since one may need the other, and Container Manager when this server runs in it. What the package stored in its own folders may be removed with it. Needs a DSM administrator account.",
     "inputSchema": {
       "type": "object",
       "properties": {

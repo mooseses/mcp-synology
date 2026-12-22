@@ -51,7 +51,7 @@ async def test_registers_only_allowed_tools() -> None:
         ("control_package", {"package": "ContainerManager", "action": "start"}, "Started"),
         ("update_package", {"package": "ContainerManager"}, "up to date"),
         ("install_package", {"package": "tvheadend"}, "already installed"),
-        ("uninstall_package", {"package": "tvheadend"}, "TVHeadend"),
+        ("uninstall_package", {"package": "PlexMediaServer"}, "Plex"),
         (
             "add_package_source",
             {"name": "a", "url": "https://packages.synocommunity.com"},

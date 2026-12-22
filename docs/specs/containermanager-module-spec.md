@@ -43,18 +43,22 @@ MODULE_INFO = ModuleInfo(
 - **Transport.** GET, as the community clients send them; a name or keyword holds nothing that shouldn't be in an access log, and nothing here is long.
 - **Names and IDs.** Containers are addressed by name, DSM's own key ([N], [L], [X]); each tool lists the containers first and refuses an unknown name with `not_found` and the valid names. Projects are addressed by ID after a lookup by name or ID in `Project list`.
 - **Text from the NAS.** Container names, log lines and compose files are NAS text, escaped by `_loads` like every reply; the instructions say so.
-- **Secrets.** Environment variables' values are never shown, and a compose file only on request: both often hold passwords. The server's redaction pass still runs on every reply.
+- **Secrets.** Environment variables' values are never shown, a container's command shows `***` for the value of any option or variable named like a credential (`--token`, `--requirepass`, `DB_PASSWORD=`), and a compose file comes only on request. A short option's value (`-p x`) isn't masked, since nothing tells it from any other. The server's redaction pass still runs on every reply.
+- **The server's own container.** `control_container` (stop, restart), `control_project` (stop, restart, build), `delete_container` and `delete_project` refuse with `not_supported` what this server runs in: its container, the one whose network it shares (the Tailscale sidecar), and every container of their Compose project (`own_server.py`). Stopping one would cut the connection, with nothing left to start it again. `core/own_container.py` finds the IDs in `/proc/self/cgroup`, in the files Docker mounts under `/etc` (`/proc/self/mountinfo`; with a shared network, the sidecar's) and in Docker's default hostname, and they count only when `Container list` has them, so a server in Docker on another machine is held back from nothing. Outside Docker no call is made.
+- **Read back.** Once DSM has accepted a write, a failed read after it is no failure of the write: the reply says DSM accepted it, that the result couldn't be confirmed, and which tool to check with (`modules/write_replies.py`). An error would invite sending it again.
 - **Background tasks.** Starting a container or project isn't a background task: DSM answers once it's done. The method name is passed as a variable, which `tests/core/test_task_start.py` doesn't count. An image pull is a task on the NAS, followed for a bounded time and then handed off (see `pull_image`).
 
 ## Projects
 
 Container Manager's own page runs a project's actions through `start_stream`, `stop_stream`, `build_stream` and the like ([B], [D], [L]), whose replies are plain text lines (Compose's output), not a DSM reply. Every reply here goes through `core/client/replies.py` `_loads`, which can't read them, so the module uses the non-streaming `start`, `stop` and `build` ([D], [H]). Restart is `stop`, then `start`: no non-streaming restart is reported.
 
+An action waits up to 45 s for DSM in all (`ACTION_WAIT`; the client's default is 30 s, and Compose gives each container 10 s to stop), and a restart's `start` at least 10 s. When DSM doesn't answer in time, the action may still be under way: the reply says so with the project's status, not as an error. A restart whose `stop` got no answer goes on to `start` if the project then reads as `STOPPED`; otherwise the reply says the start wasn't sent and to send it. A restart whose `start` failed says the project is left stopped.
+
 [H] reports that `build` can answer an error and still create the containers, so each action reads the project's status back from `Project list`, and the reply goes by it. `clean` (Compose's `down`, which also removes the project's volumes and networks) isn't offered.
 
 ## HTTP transport
 
-Over HTTP, `delete_container`, `delete_project` and `delete_image` are in `web/settings.py` `DEFAULT_WITHHELD_TOOLS`, beside File Station's `delete_files`: the server leaves them out whatever the config's permission allows, unless `HTTP_WITHHELD_TOOLS` says otherwise, and the instructions name them as held back.
+Over HTTP, `delete_container`, `delete_project` and `delete_image` are in `web/settings.py` `DEFAULT_WITHHELD_TOOLS`, beside File Station's `delete_files`: the server leaves them out whatever the config's permission allows, unless `HTTP_WITHHELD_TOOLS` says otherwise, and the instructions name them as held back. `HTTP_WITHHELD_TOOLS` replaces the whole default list, so at startup the server logs a warning naming each default tool it does serve.
 
 ## Tools
 
@@ -76,7 +80,7 @@ Over HTTP, `delete_container`, `delete_project` and `delete_image` are in `web/s
 |---|---|---|---|
 | `status` | `all` \| `running` \| `stopped` | `all` | `all` (default), `running`, or `stopped` (any not running). |
 
-Up for comes from `State.StartedAt` when DSM sends it, else from `up_time` (an epoch when it's above 10^9, else a count of seconds: open item 3). The project is the container's `com.docker.compose.project` label. A container's status adds its exit code when it isn't running, and says when Docker is restarting it or killed it for lack of memory. When `Resource get` fails, the table still comes, with a note under it.
+Up for comes from `State.StartedAt` when DSM sends it, else from `up_time` (an epoch when it's above 10^9, else a count of seconds: open item 3). The project is the container's `com.docker.compose.project` label. A container's status adds its exit code when it isn't running, and says when Docker is restarting it or killed it for lack of memory. When `Resource get` fails or gets no answer, the table still comes, with a note under it.
 
 ---
 
@@ -88,9 +92,9 @@ Up for comes from `State.StartedAt` when DSM sends it, else from `up_time` (an e
 
 **Tool description (LLM-facing):**
 > Get one container's details: status, start and finish times, restart count, image and image ID,
-> project, command, restart policy, published ports, networks with addresses, mounts, memory
-> limit, whether it's privileged, and the names (never the values) of its environment variables.
-> Needs a DSM administrator account.
+> project, command (with values of options named like credentials masked), restart policy,
+> published ports, networks with addresses, mounts, memory limit, whether it's privileged, and the
+> names (never the values) of its environment variables. Needs a DSM administrator account.
 
 **Parameters:**
 
@@ -177,7 +181,7 @@ The container count is the length of `containerIds`.
 | `project` | str | required | The project's name or ID, as list_projects shows it. |
 | `include_compose` | bool | False | Also show the project's compose file (default false). |
 
-A project is found by ID, exact name, or a name matching one project when case is ignored. `get` returns the project with `containers` (Docker inspect output) and `content`, the compose file, which is shown only with `include_compose=true`, since a compose file often holds passwords; the reply says when there is one to show.
+A project is found by ID, exact name, or a name matching one project when case is ignored. `get` returns the project with `containers` (Docker inspect output) and `content`, the compose file, which is shown only with `include_compose=true`, since a compose file often holds passwords; the reply says when there is one to show. The file is shown with its line breaks, each line indented two spaces, so none can pass for a line of the reply: every reply's line breaks come escaped as `\n` (`core/client/replies.py`), which can't be told from a `\n` written in the file itself (`printf "a\n"`), so that one shows as a break too.
 
 ---
 
@@ -207,7 +211,8 @@ A project is found by ID, exact name, or a name matching one project when case i
 **Tool description (LLM-facing):**
 > Start, stop or restart a container, and report its status afterwards. Stopping interrupts
 > whatever the container serves. A container that belongs to a project is better started and
-> stopped with control_project. Needs a DSM administrator account.
+> stopped with control_project. Refuses to stop or restart the container this server itself runs
+> in. Needs a DSM administrator account.
 
 **Parameters:**
 
@@ -229,8 +234,10 @@ Starting a running container or stopping a stopped one changes nothing and says 
 **Tool description (LLM-facing):**
 > Start, stop, restart or build a Container Manager project (Docker Compose), and report its
 > status afterwards. Build creates the project's containers again from its compose file and the
-> images on the NAS: use it after editing the compose file or pulling a newer image. Stopping
-> interrupts what the project serves. Needs a DSM administrator account.
+> images on the NAS: use it after editing the compose file or pulling a newer image. What the
+> containers stored outside their mounted folders and volumes is lost in a build, so confirm it
+> with the user first. Stopping interrupts what the project serves. Refuses to stop, restart or
+> build the project this server itself runs in. Needs a DSM administrator account.
 
 **Parameters:**
 
@@ -239,7 +246,7 @@ Starting a running container or stopping a stopped one changes nothing and says 
 | `project` | str | required | The project's name or ID, as list_projects shows it. |
 | `action` | `start` \| `stop` \| `restart` \| `build` | required | `start`, `stop`, `restart` or `build`. |
 
-See "Projects" below for why the non-streaming methods are used and why the state is read back. A build that reports a DSM error while the project then reads as running is reported as such, not as a failure; any other error is `dsm_error`-class and not retryable, with the status the project is left in. After a build that leaves the project stopped, the reply says to start it.
+Marked destructive, for `build`. See "Projects" above for why the non-streaming methods are used and why the state is read back. A build that reports a DSM error while the project then reads as running is reported as such, not as a failure; any other error is `dsm_error`-class and not retryable, with the status the project is left in. After a build that leaves the project stopped, the reply says to start it.
 
 ---
 
@@ -247,7 +254,7 @@ See "Projects" below for why the non-streaming methods are used and why the stat
 
 **Permission tier:** WRITE
 
-**DSM API:** `Docker.Image pull_start {repository, tag}` → `task_id`; `Docker.Image pull_status {task_id}` every 2 s
+**DSM API:** `Docker.Image list`; `Docker.Image pull_start {repository, tag}` → `task_id`; `Docker.Image pull_status {task_id}` every 2 s; `Docker.Image list` again
 
 **Tool description (LLM-facing):**
 > Pull a container image from the registry Container Manager uses (Docker Hub by default), for a
@@ -262,7 +269,7 @@ See "Projects" below for why the non-streaming methods are used and why the stat
 | `repository` | str | required | The image's repository (`nginx`, `linuxserver/plex`); `name:tag` is taken too. |
 | `tag` | str | `latest` | The image's tag (default `latest`). |
 
-`repository` may be given as `name:tag`, which wins over the default tag. A repository with spaces or a leading `-`, or an empty tag, is refused before any call. The pull is followed for at most 40 s (`PULL_WAIT`, under an MCP client's usual 60 s) and then handed off: Container Manager keeps pulling, and the reply says so and not to start it again. No method to stop a pull is known, so a canceled call leaves the pull running, which changes nothing but the images on the NAS.
+`repository` may be given as `name:tag`, which wins over the default tag. A repository with spaces or a leading `-`, or an empty tag, is refused before any call. The pull is followed for at most 40 s (`PULL_WAIT`, under an MCP client's usual 60 s) and then handed off: Container Manager keeps pulling, and the reply says so and not to start it again. A status read that fails says nothing about the pull: it's tried again, and after three in a row (`STATUS_FAILURES`) the reply says the status couldn't be read and the pull may still be under way. A pull DSM calls finished isn't known to have worked (open item 4), so the image list decides: without the image, the reply says the pull probably failed; with the same image ID as before, that it was up to date or failed. `docker.io/library/nginx`, `library/nginx` and `nginx` are one image there. No method to stop a pull is known, so a canceled call leaves the pull running, which changes nothing but the images on the NAS.
 
 ---
 
@@ -270,7 +277,7 @@ See "Projects" below for why the non-streaming methods are used and why the stat
 
 **Permission tier:** WRITE
 
-**DSM API:** `Docker.Container list`; `Docker.Container delete {name, force, preserve_profile}`
+**DSM API:** `Docker.Container list`; `Docker.Container get {name}` (its project); `Docker.Container delete {name, force, preserve_profile}`
 
 **Tool description (LLM-facing):**
 > Delete a container that isn't part of a project. Refuses a running container unless force is
@@ -285,7 +292,7 @@ See "Projects" below for why the non-streaming methods are used and why the stat
 | `force` | bool | False | Delete it even while it runs (default false). |
 | `keep_settings` | bool | False | Keep DSM's saved settings for it, so starting a container of that name creates it again from its image (default false). |
 
-Refused, before any delete: a running container unless `force`, and a container that belongs to a Compose project (it's removed with its project, or recreated by a build). `keep_settings` is DSM's `preserve_profile`. Withheld over HTTP by default (`HTTP_WITHHELD_TOOLS`).
+Refused, before any delete: a running container unless `force`, and a container that belongs to a Compose project (it's removed with its project, or recreated by a build). The project is the label in `list`, or in `get` when the list has none; when `get` has no labels either, it can't be told whether the container belongs to a project, and the delete is refused (open item 9). `keep_settings` is DSM's `preserve_profile`. Withheld over HTTP by default (`HTTP_WITHHELD_TOOLS`).
 
 ---
 
@@ -293,19 +300,21 @@ Refused, before any delete: a running container unless `force`, and a container 
 
 **Permission tier:** WRITE
 
-**DSM API:** `Docker.Project list`; `Docker.Project delete {id}`; `Docker.Project list` again
+**DSM API:** `Docker.Project list`; `Docker.Project delete {id, preserve_content}`; `Docker.Project list` again
 
 **Tool description (LLM-facing):**
 > Delete a stopped Container Manager project (Docker Compose) from Container Manager. Refuses a
-> running project. Needs a DSM administrator account.
+> running project. The files in its folder are kept unless delete_content is true. Needs a DSM
+> administrator account.
 
 **Parameters:**
 
 | Name | Type | Default | Description |
 |---|---|---|---|
 | `project` | str | required | The project's name or ID, as list_projects shows it. |
+| `delete_content` | bool | False | Also delete the files in the project's folder on the NAS: its compose file and maybe the data beside it (default false). |
 
-Refuses a running project. Whether the project's containers and folder go with it isn't captured (open item 6): the reply says the project is gone from Container Manager when `list` no longer has it, and points to `list_files` for the folder. Withheld over HTTP by default.
+Refuses a running project. `preserve_content` is always sent, `true` unless `delete_content`: [N] describes it as keeping the compose file on disk, with a default of false. Whether the project's containers and folder go with it isn't captured (open item 6): the reply says the project is gone from Container Manager when `list` no longer has it and what DSM was asked to do with the files, and points to `list_files` for the folder. Withheld over HTTP by default.
 
 ---
 
@@ -339,6 +348,7 @@ What a first capture on a NAS with Container Manager must settle:
 3. `up_time` in `Container list`: an epoch of the start or a count of seconds. The module prefers `State.StartedAt` and guesses from the size of `up_time` only without it.
 4. `Image pull_status`'s reply in full, and whether a pull can be stopped.
 5. `Image delete`'s parameters: [N] sends `name` and `tag` (unverified there too). The image list is read back after it.
-6. `Project delete`: whether a project must be cleaned first, and whether its containers and folder go with it.
+6. `Project delete`: whether a project must be cleaned first, whether its containers go with it, and what `preserve_content` keeps and removes.
 7. How `Project build`, `start` and `stop` report a failure, and how long `build` takes before DSM answers (a long build could outlast the client's timeout).
 8. Whether a non-administrator with Container Manager's application privilege can use any of it.
+9. Whether `Container list` carries each container's `Labels`: no source's sample of it shows them. `get` is read where a guard depends on them.
