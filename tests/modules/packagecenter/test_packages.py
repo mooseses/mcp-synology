@@ -342,6 +342,27 @@ class TestUpdate:
         assert second["path"] == '"/volume1/@tmp/x.spk"' and second["check_codesign"] == "true"
         assert second["extra_values"] == "{}" and "volume_path" not in second
 
+    @pytest.mark.parametrize("installs", [True, False])
+    async def test_no_answer_to_the_install(self, installs: bool) -> None:
+        dsm, state = self._flow(installs_at_download=False)
+        install = dsm.routes[(INST, "install")]
+
+        def slow(q: dict[str, str]) -> Any:
+            if "url" in q:
+                return install(q)  # type: ignore[operator]
+            if installs:
+                state["version"] = "1.42.0.9975-123"
+            return no_answer(q)
+
+        dsm.routes[(INST, "install")] = slow
+        text = await dsm.run(update_package, "PlexMediaServer")
+        if installs:
+            assert "Updated Plex Media Server from 1.41.3.9314-72009314 to 1.42.0" in text
+        else:
+            assert "[!]" in text and "no answer (ReadTimeout)" in text
+            assert "may still be installing" in text and "list_packages" in text
+        assert len(dsm.calls(INST, "install")) == 2
+
     async def test_installed_by_the_download(self) -> None:
         dsm, state = self._flow(installs_at_download=True)
         text = await dsm.run(update_package, "PlexMediaServer")

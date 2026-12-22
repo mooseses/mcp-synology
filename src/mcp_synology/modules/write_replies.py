@@ -19,6 +19,11 @@ logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
 
+# A write that failed with one of these never reached DSM.
+NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+# How a reply starts that says what became of a write.
+ACCEPTED = "DSM accepted"
+
 
 async def read_back(read: Awaitable[_T]) -> _T | None:
     """``read``'s result, or None when it failed. The write is done by then, so an error here
@@ -31,10 +36,15 @@ async def read_back(read: Awaitable[_T]) -> _T | None:
         return None
 
 
-def unconfirmed(what: str, check: str) -> str:
+def no_answer_to(error: httpx.TransportError) -> str:
+    """In ACCEPTED's place for a write DSM may have carried out without answering."""
+    return f"DSM gave no answer ({type(error).__name__}) to"
+
+
+def unconfirmed(what: str, check: str, sent: str = ACCEPTED) -> str:
     """The reply for a write (``the restart of web``) whose result couldn't be read back."""
     return format_status(
-        f"DSM accepted {what}, but the result couldn't be confirmed: reading it back failed. "
+        f"{sent} {what}, but the result couldn't be confirmed: reading it back failed. "
         f"Check with {check} before trying again.",
         success=False,
     )

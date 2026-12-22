@@ -39,7 +39,13 @@ from mcp_synology.modules.packagecenter.helpers import (
     refuse_non_admin,
     source_of,
 )
-from mcp_synology.modules.write_replies import read_back, unconfirmed
+from mcp_synology.modules.write_replies import (
+    ACCEPTED,
+    NOT_SENT,
+    no_answer_to,
+    read_back,
+    unconfirmed,
+)
 
 if TYPE_CHECKING:
     from mcp_synology.core.client import DsmClient
@@ -178,7 +184,9 @@ def _progress(status: dict[str, Any]) -> str:
 
 async def _install_downloaded(
     client: DsmClient, operation: str, row: dict[str, Any], task_id: str, kind: str
-) -> None:
+) -> str:
+    """Send the second step; how the reply starts if the package isn't there afterwards. An
+    installation can outlast the read timeout, so no answer doesn't mean it failed."""
     checked = as_dict(
         await call(client, operation, DOWNLOAD_API, "check", {"taskid": dsm_str(task_id)})
     )
@@ -207,7 +215,13 @@ async def _install_downloaded(
         ).get("volume_path")  # fmt: skip
         if isinstance(volume, str) and volume:
             params["volume_path"] = dsm_str(volume)
-    await call(client, operation, INSTALL_API, "install", params)
+    try:
+        await call(client, operation, INSTALL_API, "install", params)
+    except NOT_SENT:
+        raise
+    except httpx.TransportError as e:
+        return no_answer_to(e)
+    return ACCEPTED
 
 
 def _version_in(packages: list[dict[str, Any]], pid: str) -> str | None:
@@ -271,17 +285,18 @@ async def update_package(client: DsmClient, package: str) -> str:
     download = await _download(client, operation, row, "upgrade")
     if download.failed:
         _refuse_failed_download(operation, f"{name} {target}")
+    sent = ACCEPTED
     if newer(target, await _version_now(client, operation, pid)):
         if not download.finished:
             return _handed_off(name, download, "update_package")
-        await _install_downloaded(client, operation, row, download.task_id, "upgrade")
+        sent = await _install_downloaded(client, operation, row, download.task_id, "upgrade")
     after = await read_back(installed_packages(client, operation))
     if after is None:
-        return unconfirmed(f"the update of {name} to {target}", "list_packages")
+        return unconfirmed(f"the update of {name} to {target}", "list_packages", sent)
     now = _version_in(after, pid)
     if newer(target, now) or now is None:
         return format_status(
-            f"DSM accepted the update of {name} to {target}, but {now or 'no version'} is "
+            f"{sent} the update of {name} to {target}, but {now or 'no version'} is "
             "listed: it may still be installing. Check list_packages in a while.",
             success=False,
         )
@@ -312,17 +327,18 @@ async def install_package(client: DsmClient, package: str) -> str:
     download = await _download(client, operation, row, "install")
     if download.failed:
         _refuse_failed_download(operation, name)
+    sent = ACCEPTED
     if await _version_now(client, operation, pid) is None:
         if not download.finished:
             return _handed_off(name, download, "install_package")
-        await _install_downloaded(client, operation, row, download.task_id, "install")
+        sent = await _install_downloaded(client, operation, row, download.task_id, "install")
     after = await read_back(installed_packages(client, operation))
     if after is None:
-        return unconfirmed(f"the installation of {name}", "list_packages")
+        return unconfirmed(f"the installation of {name}", "list_packages", sent)
     now = _version_in(after, pid)
     if now is None:
         return format_status(
-            f"DSM accepted the installation of {name}, but it isn't listed yet: it may still be "
+            f"{sent} the installation of {name}, but it isn't listed yet: it may still be "
             "installing, or need a step only Package Center's own page offers (a license or a "
             "setting). Check list_packages in a while.",
             success=False,
