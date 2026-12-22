@@ -190,3 +190,21 @@ def test_host_only_strips_the_port() -> None:
     assert app_mod._host_only("[::1") == "[::1"
     assert app_mod._host_only("Example.COM:443") == "example.com"
     assert app_mod._host_only("2001:db8::1") == "2001:db8::1"
+
+
+def test_serving_a_default_withheld_tool_is_warned_about(
+    settings: HttpSettings, caplog: pytest.LogCaptureFixture
+) -> None:
+    """HTTP_WITHHELD_TOOLS replaces the whole default list, so a list written before a tool
+    joined the defaults serves that tool."""
+    build_app(make_test_config(), settings)
+    assert "HTTP_WITHHELD_TOOLS" not in caplog.text
+    build_app(
+        make_test_config(), replace(settings, withheld_tools=frozenset({"upload_file", "rename"}))
+    )
+    (warning,) = [r for r in caplog.records if "HTTP_WITHHELD_TOOLS" in r.getMessage()]
+    assert warning.levelname == "WARNING"
+    text = warning.getMessage()
+    assert "delete_files" in text and "download_file" in text
+    assert "upload_file" not in text  # held back
+    assert "delete_container" not in text  # its module isn't enabled

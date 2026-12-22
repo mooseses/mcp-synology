@@ -11,6 +11,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+import httpx
+
 from mcp_synology.core.dsm_values import as_dict, dicts, dsm_str
 from mcp_synology.core.errors import ErrorCode, SynologyError
 from mcp_synology.core.formatting import (
@@ -19,6 +21,7 @@ from mcp_synology.core.formatting import (
     format_timestamp,
     synology_error_response,
 )
+from mcp_synology.core.transport_errors import failure
 
 if TYPE_CHECKING:
     from mcp_synology.core.client import DsmClient
@@ -97,7 +100,12 @@ async def optional(
         return await client.request(api, method, version=1, params=params)
     except SynologyError as e:
         logger.debug("%s %s/%s failed: %s", label, api, method, e)
-        notes.append(f"{label}: couldn't be read (DSM error {e.code})")
+        notes.append(f"{label}: couldn't be read ({failure(e)})")
+        return None
+    except httpx.TransportError as e:
+        # The error's type only, never its text.
+        logger.debug("%s %s/%s got no answer: %r", label, api, method, e)
+        notes.append(f"{label}: no answer ({type(e).__name__})")
         return None
 
 
@@ -122,8 +130,12 @@ def container_names(containers: list[dict[str, Any]]) -> list[str]:
 async def resolve_container(client: DsmClient, operation: str, name: str) -> dict[str, Any]:
     """The listed container ``name`` names, matched exactly (a leading ``/`` and Docker's
     ID, or its first 12 characters, are taken too). DSM addresses containers by name."""
+    return pick_container(operation, await list_all_containers(client, operation), name)
+
+
+def pick_container(operation: str, containers: list[dict[str, Any]], name: str) -> dict[str, Any]:
+    """``resolve_container`` in a list already read."""
     wanted = name.strip().lstrip("/")
-    containers = await list_all_containers(client, operation)
     for c in containers:
         if str(c.get("name")) == wanted:
             return c
@@ -143,11 +155,24 @@ async def resolve_container(client: DsmClient, operation: str, name: str) -> dic
     )
 
 
+async def container_details(client: DsmClient, operation: str, name: str) -> dict[str, Any]:
+    """``Container get``'s ``details`` (Docker's inspect output), {} when DSM sends none."""
+    data = await call(client, operation, CONTAINER_API, "get", {"name": dsm_str(name)})
+    return as_dict(as_dict(data).get("details"))
+
+
+def labels_of(container: dict[str, Any]) -> dict[str, Any] | None:
+    """A container's Docker labels, from a listed container or its details; None when neither
+    form of them is there, so "no labels" is never read into a reply that left them out."""
+    if isinstance(container.get("Labels"), dict):
+        return as_dict(container["Labels"])
+    config = as_dict(container.get("Config"))
+    # Docker writes a container without labels as `{}` or null.
+    return as_dict(config["Labels"]) if "Labels" in config else None
+
+
 def compose_project(container: dict[str, Any]) -> str:
-    labels = container.get("Labels")
-    if not isinstance(labels, dict):
-        labels = as_dict(as_dict(container.get("Config")).get("Labels"))
-    return str(labels.get(COMPOSE_PROJECT_LABEL) or "")
+    return str((labels_of(container) or {}).get(COMPOSE_PROJECT_LABEL) or "")
 
 
 # --- projects -----------------------------------------------------------------------

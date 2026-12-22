@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from mcp_synology.core import own_container
 from mcp_synology.core.dsm_values import as_dict, dsm_str
 from mcp_synology.core.errors import ErrorCode
 from mcp_synology.core.formatting import (
@@ -23,29 +24,43 @@ from mcp_synology.modules.packagecenter.helpers import (
     display_name,
     find_installed,
     installed_packages,
+    linked_packages,
     newer,
+    other_sources,
+    own_offer,
     package_id,
     source_of,
     status_of,
 )
+from mcp_synology.modules.write_replies import read_back, unconfirmed
 
 if TYPE_CHECKING:
     from mcp_synology.core.client import DsmClient
 
 PACKAGE_ACTIONS = ("start", "stop")
 
+# Container Manager's package, and its name before DSM 7.2.
+_CONTAINER_PACKAGES = ("ContainerManager", "Docker")
+
 
 def _updates(installed: list[dict[str, Any]], rows: list[dict[str, Any]]) -> dict[str, str]:
-    """Installed ID → newest catalog version above it (stable releases only)."""
+    """Installed ID → the version `update_package` would update it to."""
     found: dict[str, str] = {}
-    versions = {package_id(p): str(p.get("version") or "") for p in installed}
-    for row in rows:
-        pid = package_id(row)
-        if pid in versions and not row.get("beta") and newer(row.get("version"), versions[pid]):
-            best = found.get(pid)
-            if best is None or newer(row.get("version"), best):
-                found[pid] = str(row.get("version"))
+    for package in installed:
+        offer = own_offer(rows, package)
+        if offer is not None and newer(offer.get("version"), package.get("version")):
+            found[package_id(package)] = str(offer.get("version"))
     return found
+
+
+def _unproven_updates(installed: list[dict[str, Any]], rows: list[dict[str, Any]]) -> list[str]:
+    """A note for each package with a newer catalog version `own_offer` doesn't take."""
+    return [
+        f"an update of {display_name(p)}: {', '.join(sources)} offers a newer version, but "
+        "nothing shows it's by the installed package's own publisher"
+        for p in sorted(installed, key=lambda p: display_name(p).casefold())
+        if own_offer(rows, p) is None and (sources := other_sources(rows, p, newer_only=True))
+    ]
 
 
 async def list_packages(client: DsmClient, *, check_updates: bool = True) -> str:
@@ -55,7 +70,9 @@ async def list_packages(client: DsmClient, *, check_updates: bool = True) -> str
     updates: dict[str, str] = {}
     if check_updates and installed:
         offered = await catalog_or_note(client, notes)
-        updates = _updates(installed, offered) if offered is not None else {}
+        if offered is not None:
+            updates = _updates(installed, offered)
+            notes += _unproven_updates(installed, offered)
     rows = [
         [display_name(p), package_id(p), str(p.get("version") or "—"), status_of(p),
          updates.get(package_id(p), "—") if check_updates else "not checked"]
@@ -112,6 +129,21 @@ async def browse_packages(
     return text
 
 
+async def _refuse_own_host(client: DsmClient, operation: str, pid: str, name: str) -> None:
+    """Refuse to stop or remove Container Manager when this server runs in it, or runs in Docker
+    and the NAS doesn't say whether it's here."""
+    if pid not in _CONTAINER_PACKAGES or await own_container.on_this_nas(client) is False:
+        return
+    error_response(
+        ErrorCode.NOT_SUPPORTED,
+        f"{operation} failed: {name} runs this server's container (or may: this server runs in "
+        "Docker, and the NAS's containers couldn't be read). Stopping it would cut this "
+        "connection, and nothing here could start it again.",
+        retryable=False,
+        suggestion="The user can do this in Package Center on the NAS itself.",
+    )
+
+
 async def control_package(client: DsmClient, package: str, action: str) -> str:
     if action not in PACKAGE_ACTIONS:
         error_response(
@@ -132,17 +164,21 @@ async def control_package(client: DsmClient, package: str, action: str) -> str:
             f"{operation} failed: {name} can't be started or stopped on its own.",
             retryable=False,
         )
+    if action == "stop":
+        await _refuse_own_host(client, operation, pid, name)
     # A package's start isn't a background task: DSM answers once the package's own script
     # has run. The method is the action's name.
     await call(client, operation, CONTROL_API, action, {"id": dsm_str(pid)})
-    after = as_dict(
-        await call(
+    after = await read_back(
+        call(
             client, operation, PACKAGE_API, "get",
             {"id": dsm_str(pid), "additional": '["status"]'},
         )
     )  # fmt: skip
+    if after is None:
+        return unconfirmed(f"the {action} of {name}", "list_packages")
     done = "Started" if action == "start" else "Stopped"
-    return format_status(f"{done} {name}. Status now: {status_of(after)}.")
+    return format_status(f"{done} {name}. Status now: {status_of(as_dict(after))}.")
 
 
 async def uninstall_package(client: DsmClient, package: str) -> str:
@@ -150,33 +186,36 @@ async def uninstall_package(client: DsmClient, package: str) -> str:
     installed = await installed_packages(client, operation)
     target = find_installed(operation, installed, package)
     pid, name = package_id(target), display_name(target)
-    needed_by = [display_name(p) for p in installed if pid in _dependencies(p)]
-    if needed_by:
+    # Whether `dependent_packages` holds what a package needs or what needs it isn't captured
+    # (spec, open item 5), so a link refuses whichever of the two names the other.
+    names = linked_packages(target, "dependent_packages")
+    linked = [
+        display_name(p) for p in installed
+        if package_id(p) != pid
+        and (package_id(p) in names or pid in linked_packages(p, "dependent_packages"))
+    ]  # fmt: skip
+    if linked:
         error_response(
             ErrorCode.INVALID_PARAMETER,
-            f"{operation} failed: {', '.join(sorted(needed_by))} depend on {name}.",
+            f"{operation} failed: DSM links {name} with {', '.join(sorted(linked))}, which may "
+            "need it to run.",
             retryable=False,
             param="package",
             value=package,
-            suggestion="Uninstall those first, if that's what the user wants.",
+            suggestion="DSM doesn't say which of them needs the other. The user can uninstall it "
+            "in Package Center, which warns about packages that depend on it.",
         )
+    await _refuse_own_host(client, operation, pid, name)
     await call(
         client, operation, UNINSTALL_API, "uninstall", {"id": dsm_str(pid), "dsm_apps": '""'}
     )
-    left = {package_id(p) for p in await installed_packages(client, operation)}
-    if pid in left:
+    after = await read_back(installed_packages(client, operation))
+    if after is None:
+        return unconfirmed(f"the uninstall of {name}", "list_packages")
+    if pid in {package_id(p) for p in after}:
         return format_status(
             f"DSM accepted the uninstall of {name}, but it's still listed: it may still be "
             "under way. Check list_packages in a while.",
             success=False,
         )
     return format_status(f"Uninstalled {name}.")
-
-
-def _dependencies(package: dict[str, Any]) -> set[str]:
-    deps = as_dict(package.get("additional")).get("dependent_packages")
-    if isinstance(deps, dict):
-        return {str(k) for k in deps}
-    if isinstance(deps, list):
-        return {str(d) for d in deps if isinstance(d, str)}
-    return set()

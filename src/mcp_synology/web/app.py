@@ -10,9 +10,11 @@ from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, Re
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import JSONResponse, PlainTextResponse
 
+from mcp_synology.core.config.warnings import _warn_always
 from mcp_synology.server import create_server
 from mcp_synology.server.registry import _module_plan
 from mcp_synology.web.oauth import SCOPE, OwnerOAuthProvider, StateSaveError
+from mcp_synology.web.settings import DEFAULT_WITHHELD_TOOLS
 
 if TYPE_CHECKING:
     from starlette.requests import Request
@@ -90,6 +92,23 @@ def access_note(config: AppConfig, withheld: frozenset[str]) -> str:
     return note
 
 
+def _warn_served_defaults(config: AppConfig, withheld: frozenset[str]) -> None:
+    """Say which tools held back by default this server does serve. HTTP_WITHHELD_TOOLS
+    replaces the whole default list, so one written for an earlier version leaves out, without a
+    word, whatever joined the defaults since."""
+    served = sorted(
+        name
+        for *_, allowed in _module_plan(config)
+        for name in (allowed & DEFAULT_WITHHELD_TOOLS) - withheld
+    )
+    if served:
+        _warn_always(
+            f"HTTP_WITHHELD_TOOLS replaces the default list, so these tools, held back by default, "
+            f"are served over HTTP: {', '.join(served)}. Add any that remote clients shouldn't "
+            "have to HTTP_WITHHELD_TOOLS."
+        )
+
+
 def _provider(config: AppConfig, settings: HttpSettings) -> OwnerOAuthProvider:
     return OwnerOAuthProvider(
         issuer_url=settings.issuer_url,
@@ -120,6 +139,7 @@ def _auth_settings(settings: HttpSettings) -> AuthSettings:
 
 def build_app(config: AppConfig, settings: HttpSettings) -> ASGIApp:
     """The whole web app. Call only after ``settings.problems()`` came back empty."""
+    _warn_served_defaults(config, settings.withheld_tools)
     provider = _provider(config, settings) if settings.auth_enabled else None
     server = create_server(
         config,

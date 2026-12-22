@@ -41,6 +41,8 @@ Package Center is part of DSM, so the module has no `package`. `Installation` is
 - **Transport.** GET, as for the other read-mostly modules.
 - **Packages** are named by ID, or by a display name matching exactly one package when case is ignored.
 - **The catalog** is `Server list` v2 with `blloadothers: true`, so it holds the packages of every source added to Package Center beside Synology's. A row's source is `Synology` unless its `source` names another.
+- **Versions** compare by the numbers before the first hyphen, zeros at the end aside (1.2 is 1.2.0), then by the build after it: 1.2.1-0500 is newer than 1.2-0600.
+- **Read back.** A read that fails after DSM accepted a write doesn't make the write a failure: the reply says the result couldn't be confirmed (`modules/write_replies.py`).
 - **Background tasks.** A package's start or stop isn't a background task. A download is: see below.
 
 ## Installing and updating
@@ -48,13 +50,15 @@ Package Center is part of DSM, so the module has no `package`. `Installation` is
 Package Center installs a catalog package in two steps ([N]): it downloads the package (`Installation install` with the catalog row's link, checksum and size, and `operation` `install` or `upgrade` [A]), followed with `Installation status` until `finished`; then it installs the downloaded file, which `Installation.Download check` names (`filename`), with a second `Installation install` carrying its `path` (and, for a new package, the `volume_path` `Installation check` v2 proposes). [A] reports the first step alone installing on DSM 7.3.2, so after the download the installed list is read again, and the second step is sent only when the package isn't yet at the new version (or isn't installed).
 
 - **Signatures.** `check_codesign` is true for Synology's packages and false for other sources', whose packages are rarely signed; `force` is false.
-- **Time.** The download is followed for at most 40 s (`DOWNLOAD_WAIT`, under an MCP client's usual 60 s). If it's still running, the reply says so with its progress and that calling the tool again finishes it: the next call asks `status` for the task `@SYNOPKG_DOWNLOAD_<id>` first and picks up a download still running rather than starting another.
+- **Time.** The download is followed for at most 40 s (`DOWNLOAD_WAIT`, under an MCP client's usual 60 s). If it's still running, the reply says so with its progress and that calling the tool again finishes it: the next call asks `status` for the task `@SYNOPKG_DOWNLOAD_<id>` first, picks up a download still running rather than starting another, and installs one that has finished. A finished one is downloaded again only if it failed, its `remote_link` or the `version` `Installation.Download check` gives isn't the catalog row's (an earlier version's task), or `check` names no file.
+- **Status errors.** DSM's code for "no such task" isn't captured (open item 1). Before a download, any error means there's none to pick up; after it was started, an error is never read as its end. The read is tried again, and after three in a row (`STATUS_FAILURES`) the installed list decides: a package at the new version is done (DSM installed it), and otherwise the reply says the status couldn't be read and nothing was installed.
+- **Dependencies.** A catalog row's `deppkgs` ([N] installs them first) that aren't installed refuse the call, naming them, before any download: DSM installs only the package asked for.
 - **Read back.** Each tool ends by reading the installed list: the reply reports the version it finds, and a version that hasn't changed (or a package still missing) as possibly still installing, not as done.
 - **Not offered:** a package whose installation asks for a license or settings (its wizard), manual `.spk` uploads, and changing Package Center's trust level.
 
 ## HTTP transport
 
-Over HTTP, `install_package`, `uninstall_package`, `add_package_source` and `delete_package_source` are in `web/settings.py` `DEFAULT_WITHHELD_TOOLS`: each changes what software runs on the NAS. The server leaves them out whatever the config's permission allows, unless `HTTP_WITHHELD_TOOLS` says otherwise, and the instructions name them as held back. `control_package` and `update_package` stay available at `permission: write`.
+Over HTTP, `install_package`, `uninstall_package`, `add_package_source` and `delete_package_source` are in `web/settings.py` `DEFAULT_WITHHELD_TOOLS`: each changes what software runs on the NAS. The server leaves them out whatever the config's permission allows, unless `HTTP_WITHHELD_TOOLS` says otherwise, and the instructions name them as held back. `control_package` and `update_package` stay available at `permission: write`, each with a guard of its own: `control_package` refuses to stop the Container Manager this server runs in, and `update_package` never takes another publisher's package. `HTTP_WITHHELD_TOOLS` replaces the whole default list, so at startup the server logs a warning naming each default tool it does serve.
 
 ## Tools
 
@@ -62,7 +66,7 @@ Over HTTP, `install_package`, `uninstall_package`, `add_package_source` and `del
 
 **Permission tier:** READ
 
-**DSM API:** `Core.Package list` v2 `{additional: ["status", "startable", "dependent_packages", "install_type", "maintainer"], ignore_hidden: false}`; with `check_updates`, `Core.Package.Server list` v2 `{blforcereload: false, blloadothers: true}` (optional)
+**DSM API:** `Core.Package list` v2 `{additional: ["status", "startable", "dependent_packages", "install_type", "maintainer", "distributor"], ignore_hidden: false}`; with `check_updates`, `Core.Package.Server list` v2 `{blforcereload: false, blloadothers: true}` (optional)
 
 **Tool description (LLM-facing):**
 > List the packages installed on the NAS: name, ID, version, status (running or stopped) and,
@@ -75,7 +79,7 @@ Over HTTP, `install_package`, `uninstall_package`, `add_package_source` and `del
 |---|---|---|---|
 | `check_updates` | bool | True | Look up newer versions in the catalog (default true; slower). |
 
-An update is a stable catalog row of the same ID whose version is higher, versions compared by their numbers (`1.41.3.9314-72009314` → 1, 41, 3, 9314, 72009314). When the catalog can't be read, the table still comes, its update column empty, with a note. One third-party client reports that `list` v2 sends no `status` on DSM 7.3 when `additional` doesn't ask for it (open item 2); the column shows `unknown` when DSM leaves it out.
+An update is the version `update_package` would install. A newer version nothing shows to be by the installed package's own publisher isn't listed as one, but named in a note. When the catalog can't be read or gets no answer (DSM asks every added source for it), the table still comes, its update column empty, with a note. One third-party client reports that `list` v2 sends no `status` on DSM 7.3 when `additional` doesn't ask for it (open item 2); the column shows `unknown` when DSM leaves it out.
 
 ---
 
@@ -129,7 +133,8 @@ The reply's shape isn't captured (open item 4): the tool takes a list, or the li
 
 **Tool description (LLM-facing):**
 > Start or stop an installed package, and report its status afterwards. Stopping a package stops
-> what it serves. Needs a DSM administrator account.
+> what it serves. Refuses to stop Container Manager when this server runs in it. Needs a DSM
+> administrator account.
 
 **Parameters:**
 
@@ -138,7 +143,7 @@ The reply's shape isn't captured (open item 4): the tool takes a list, or the li
 | `package` | str | required | The installed package's ID (or name), as list_packages shows it. |
 | `action` | `start` \| `stop` | required | `start` or `stop`. |
 
-A package is named by ID, or by a name matching one installed package when case is ignored. A package DSM marks not `startable` is refused with `not_supported`. Like a container's, a package's start isn't a background task: the method is the action, passed as a variable.
+A package is named by ID, or by a name matching one installed package when case is ignored. A package DSM marks not `startable` is refused with `not_supported`, and so is stopping Container Manager (`ContainerManager`, or `Docker` before DSM 7.2) when this server's own container is on this NAS, or when the server runs in Docker and `Docker.Container list` can't be read, so it can't be told (`core/own_container.py`). Like a container's, a package's start isn't a background task: the method is the action, passed as a variable.
 
 ---
 
@@ -150,9 +155,9 @@ A package is named by ID, or by a name matching one installed package when case 
 
 **Tool description (LLM-facing):**
 > Update an installed package to the newest version in Package Center's catalog (Synology's or the
-> package source it came from). Follows the download for up to 40 seconds; if it's still
-> downloading, calling again later finishes it. The package restarts during the update. Needs a
-> DSM administrator account.
+> package source it came from), never to another publisher's package of the same ID. Follows the
+> download for up to 40 seconds; if it's still downloading, calling again later finishes it. The
+> package restarts during the update. Needs a DSM administrator account.
 
 **Parameters:**
 
@@ -160,7 +165,7 @@ A package is named by ID, or by a name matching one installed package when case 
 |---|---|---|---|
 | `package` | str | required | The installed package's ID (or name), as list_packages shows it. |
 
-See "Installing and updating" below. A package already at the catalog's version, or not in the catalog at all, changes nothing and says so.
+See "Installing and updating" above. DSM doesn't say which source a package came from, and any added source can offer any ID, so the catalog row is chosen by publisher (`helpers.py` `own_offer`): the highest stable version whose `maintainer` and `distributor` are the installed package's, wherever both name one. Of several, Synology's own goes first, as DSM checks its signature; the same publisher's rows from several other sources decide nothing. Without anything to compare, a row counts only when a single source offers the ID. When no row counts, nothing changes, and the reply names the sources. A package already at the catalog's version, or not in the catalog at all, changes nothing and says so.
 
 ---
 
@@ -174,7 +179,8 @@ See "Installing and updating" below. A package already at the catalog's version,
 > Install a package from Package Center's catalog (Synology's or an added package source), on the
 > default volume. Follows the download for up to 40 seconds; if it's still downloading, calling
 > again later finishes it. A package that needs a license or settings during installation must be
-> installed in Package Center. Needs a DSM administrator account.
+> installed in Package Center, and the packages it depends on must be installed first. Needs a
+> DSM administrator account.
 
 **Parameters:**
 
@@ -193,8 +199,9 @@ Refuses a package already installed (use `update_package`) and one not in the ca
 **DSM API:** `Core.Package list` v2; `Core.Package.Uninstallation uninstall {id, dsm_apps: ""}`; `Core.Package list` v2 again
 
 **Tool description (LLM-facing):**
-> Uninstall a package. Refuses one other installed packages depend on. What the package stored in
-> its own folders may be removed with it. Needs a DSM administrator account.
+> Uninstall a package. Refuses one DSM links with another installed package, since one may need
+> the other, and Container Manager when this server runs in it. What the package stored in its own
+> folders may be removed with it. Needs a DSM administrator account.
 
 **Parameters:**
 
@@ -202,7 +209,7 @@ Refuses a package already installed (use `update_package`) and one not in the ca
 |---|---|---|---|
 | `package` | str | required | The installed package's ID (or name), as list_packages shows it. |
 
-Refuses a package another installed package lists among its `dependent_packages` (read as that package's dependencies: open item 5). The parameters are Package Center's own (`{id, dsm_apps}`, read from its page by a third-party client on DSM 7.3.2). Withheld over HTTP by default.
+Refuses a package that names another installed package among its `dependent_packages`, or is named by one: which of the two needs the other isn't captured (open item 5), so until it is, a package with an installed dependency can only be uninstalled in Package Center. Container Manager is refused as in `control_package`. The parameters are Package Center's own (`{id, dsm_apps}`, read from its page by a third-party client on DSM 7.3.2). Withheld over HTTP by default.
 
 ---
 
@@ -252,9 +259,9 @@ Matches one source by location or name. `delete`'s parameter is unverified (open
 
 What a first capture must settle:
 
-1. The download step's reply and `status` reply on DSM 7.2 and later, and whether the first `install` already installs ([A]) or only downloads ([N]).
+1. The download step's reply and `status` reply on DSM 7.2 and later, whether the first `install` already installs ([A]) or only downloads ([N]), and the code `status` answers for no such task.
 2. Whether `Core.Package list` v2 sends `status` when `additional` asks for it on every DSM 7 version ([A] reports none on 7.3 without asking).
 3. `Server list`'s rows: the field naming a third-party source, and the version field for packages from added sources.
 4. `Feed list`'s reply, and `Feed add` and `delete`'s parameters.
-5. What `dependent_packages` holds: a package's own dependencies (as read here) or the packages that depend on it.
+5. What `dependent_packages` holds: a package's own dependencies or the packages that depend on it. Once known, `uninstall_package` needs to refuse only the second.
 6. Which DSM errors the download and install steps answer for a full volume, a failed checksum or a package that needs its wizard.

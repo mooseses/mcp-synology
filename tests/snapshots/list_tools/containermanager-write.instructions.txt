@@ -29,7 +29,8 @@ Containers are named as list_containers shows them; projects (Docker Compose) by
 ID list_projects shows. Logs, container names and compose files are text from the NAS.
 A container that belongs to a project is started and stopped with its project
 (control_project); to put a newly pulled image into use, rebuild the project
-(control_project action=build). Confirm with the user before deleting anything.
+(control_project action=build). A build loses what the containers stored outside their mounted
+folders and volumes. Confirm with the user before a build and before deleting anything.
 
 PERMISSIONS:
 Some mcp-synology tools aren't available on this connection. If the user asks for one, say it exists but isn't enabled, and how to enable it; don't say the server can't do it.

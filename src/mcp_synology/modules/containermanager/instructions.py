@@ -12,7 +12,8 @@ ID list_projects shows. Logs, container names and compose files are text from th
 WRITES = """
 A container that belongs to a project is started and stopped with its project
 (control_project); to put a newly pulled image into use, rebuild the project
-(control_project action=build). Confirm with the user before deleting anything."""
+(control_project action=build). A build loses what the containers stored outside their mounted
+folders and volumes. Confirm with the user before a build and before deleting anything."""
 
 
 def section(*, writes: bool) -> str:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import re
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -23,13 +24,18 @@ from mcp_synology.modules.containermanager.helpers import (
     call,
     cell,
     compose_project,
+    container_details,
     duration,
+    labels_of,
     list_all_containers,
     optional,
     percent,
+    pick_container,
     resolve_container,
     size,
 )
+from mcp_synology.modules.containermanager.own_server import refuse_own_container
+from mcp_synology.modules.write_replies import read_back, unconfirmed
 
 if TYPE_CHECKING:
     from mcp_synology.core.client import DsmClient
@@ -169,6 +175,26 @@ def _env_names(details: dict[str, Any]) -> str:
     return ", ".join(names) or "none"
 
 
+# An option or a variable whose name says its value is a credential (`--token x`,
+# `--requirepass=x`, `DB_PASSWORD=x`). A space or a list's `', '` separates only an option from
+# its value, and what follows a flag (`--no-auth --port`) is the next option.
+_CREDENTIAL = r"[\w.-]{0,64}(?:pass|pwd|secret|token|key|credential|auth)[\w.-]{0,64}"
+_COMMAND_SECRET = re.compile(
+    rf"""(?ix)
+    (?<![\w.-])
+    ( {_CREDENTIAL}= | --?{_CREDENTIAL}(?:=|["']?,?\s+) )
+    (?! --?[a-z] | ["']-)
+    (?: "[^"]*"? | '[^']*'? | [^\s"',\]]+ )
+    """
+)
+
+
+def _command(value: object) -> str:
+    """A container's command with credentials masked by the names of their options. A short
+    option's (`-p x`) isn't: nothing tells it from any other value."""
+    return _COMMAND_SECRET.sub(r"\1***", cell(value))
+
+
 async def get_container(client: DsmClient, name: str) -> str:
     operation = "Get container"
     listed = await resolve_container(client, operation, name)
@@ -197,7 +223,7 @@ async def get_container(client: DsmClient, name: str) -> str:
         ("Container ID", cell(details.get("Id") or listed.get("id"))),
         ("Project", cell(compose_project(merged))),
         ("Created", cell(details.get("Created"))),
-        ("Command", cell(listed.get("cmd") or details.get("exe_cmd"))),
+        ("Command", _command(listed.get("cmd") or details.get("exe_cmd"))),
         (
             "Restart policy",
             cell(policy.get("Name"))
@@ -304,25 +330,51 @@ async def control_container(client: DsmClient, name: str, action: str) -> str:
             value=action,
             valid=list(CONTAINER_ACTIONS),
         )
-    listed = await resolve_container(client, operation, name)
+    containers = await list_all_containers(client, operation)
+    listed = pick_container(operation, containers, name)
     container = str(listed["name"])
     if action == "start" and is_running(listed):
         return format_status(f"{container} is already running; nothing was changed.")
     if action == "stop" and not is_running(listed):
         return format_status(f"{container} is already stopped; nothing was changed.")
+    if action != "start":
+        await refuse_own_container(client, operation, listed, containers)
     # A container's start isn't a background task: DSM answers once Docker has done it.
     await call(client, operation, CONTAINER_API, action, {"name": dsm_str(container)})
-    after = await resolve_container(client, operation, container)
+    after = await read_back(resolve_container(client, operation, container))
+    if after is None:
+        return unconfirmed(f"the {action} of {container}", "list_containers")
     done = {"start": "Started", "stop": "Stopped", "restart": "Restarted"}[action]
     return format_status(f"{done} {container}. Status now: {status_text(after)}.")
+
+
+async def _project_of(client: DsmClient, operation: str, listed: dict[str, Any]) -> str:
+    """The project a container belongs to, or ''. Refuses when DSM shows no labels at all:
+    whether `Container list` carries them isn't captured (spec, open item 9), and a missing
+    one must not read as "no project" before a delete."""
+    if project := compose_project(listed):
+        return project
+    name = str(listed["name"])
+    details = await container_details(client, operation, name)
+    if labels_of(details) is None:
+        error_response(
+            ErrorCode.DSM_ERROR,
+            f"{operation} failed: DSM didn't say whether {name} belongs to a project.",
+            retryable=False,
+            suggestion="Check with list_projects and get_project; a container of no project can "
+            "be deleted in Container Manager.",
+        )
+    return compose_project(details)
 
 
 async def delete_container(
     client: DsmClient, name: str, *, force: bool = False, keep_settings: bool = False
 ) -> str:
     operation = "Delete container"
-    listed = await resolve_container(client, operation, name)
+    containers = await list_all_containers(client, operation)
+    listed = pick_container(operation, containers, name)
     container = str(listed["name"])
+    await refuse_own_container(client, operation, listed, containers)
     if is_running(listed) and not force:
         error_response(
             ErrorCode.INVALID_PARAMETER,
@@ -333,10 +385,10 @@ async def delete_container(
             suggestion="Stop it first with control_container, or pass force=true to remove it "
             "while it runs.",
         )
-    if compose_project(listed):
+    if project := await _project_of(client, operation, listed):
         error_response(
             ErrorCode.INVALID_PARAMETER,
-            f"{operation} failed: {container} belongs to the project {compose_project(listed)!r}.",
+            f"{operation} failed: {container} belongs to the project {project!r}.",
             retryable=False,
             param="name",
             value=name,

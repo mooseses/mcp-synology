@@ -3,22 +3,28 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+import httpx
+
 from mcp_synology.core.dsm_values import as_dict, dicts, dsm_str
-from mcp_synology.core.errors import ErrorCode
+from mcp_synology.core.errors import ErrorCode, SynologyError
 from mcp_synology.core.formatting import (
     error_response,
     format_status,
     format_table,
 )
+from mcp_synology.core.transport_errors import failure
 from mcp_synology.modules.containermanager.helpers import (
     IMAGE_API,
     call,
     epoch,
     list_all_containers,
+    refuse_non_admin,
     size,
 )
+from mcp_synology.modules.write_replies import read_back, unconfirmed
 
 if TYPE_CHECKING:
     from mcp_synology.core.client import DsmClient
@@ -26,6 +32,9 @@ if TYPE_CHECKING:
 # How long pull_image follows a pull before handing it off: under an MCP client's usual 60 s.
 PULL_WAIT = 40.0
 PULL_INTERVAL = 2.0
+# One status read's own limit, and how many may fail in a row: the pull goes on without them.
+STATUS_WAIT = 10.0
+STATUS_FAILURES = 3
 
 
 async def _all_images(client: DsmClient, operation: str) -> list[dict[str, Any]]:
@@ -95,9 +104,89 @@ def _check_image_name(operation: str, repository: str, tag: str) -> tuple[str, s
     return repo, tag
 
 
+# Docker Hub's names for one image: `nginx` is `docker.io/library/nginx`.
+_HUB_PREFIXES = ("docker.io/", "index.docker.io/", "registry-1.docker.io/")
+
+
+def _short(repository: str) -> str:
+    for prefix in _HUB_PREFIXES:
+        repository = repository.removeprefix(prefix)
+    return repository.removeprefix("library/")
+
+
+def _find(images: list[dict[str, Any]], repo: str, tag: str) -> dict[str, Any] | None:
+    wanted = _short(repo)
+    return next(
+        (i for i in images if _short(str(i.get("repository") or "")) == wanted and tag in _tags(i)),
+        None,
+    )
+
+
+@dataclass
+class _Pull:
+    """What following a pull saw: DSM's last status, and why its last read failed, if it did."""
+
+    status: dict[str, Any] = field(default_factory=dict)
+    unread: str = ""
+
+    @property
+    def finished(self) -> bool:
+        return not self.unread and self.status.get("finished") is True
+
+
+async def _follow(client: DsmClient, operation: str, task_id: str) -> _Pull:
+    """Follow a pull until it ends, PULL_WAIT is over, or its status can't be read: a failed
+    read says nothing about the pull, which goes on in Container Manager."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + PULL_WAIT
+    pull = _Pull()
+    failures = 0
+    while True:
+        try:
+            pull.status = as_dict(
+                await client.request(
+                    IMAGE_API, "pull_status", version=1, params={"task_id": dsm_str(task_id)},
+                    read_timeout=STATUS_WAIT,
+                )
+            )  # fmt: skip
+            pull.unread, failures = "", 0
+        except SynologyError as e:
+            if e.code == 105:
+                refuse_non_admin(operation)
+            pull.unread, failures = failure(e), failures + 1
+        except httpx.TransportError as e:
+            pull.unread, failures = type(e).__name__, failures + 1
+        if pull.finished or failures >= STATUS_FAILURES or loop.time() >= deadline:
+            return pull
+        await asyncio.sleep(PULL_INTERVAL)
+
+
+def _finished_pull(name: str, before: dict[str, Any] | None, after: dict[str, Any] | None) -> str:
+    """The reply for a pull DSM calls finished, which it may say of a failed one too (spec,
+    open item 4): the image list decides."""
+    if after is None:
+        return format_status(
+            f"DSM ended the pull of {name}, but the image isn't on the NAS: the pull probably "
+            "failed (a wrong name or tag, or a registry that needs a login). Container "
+            "Manager's log on the NAS has the reason.",
+            success=False,
+        )
+    if before is not None and after.get("id") and after["id"] == before.get("id"):
+        return format_status(
+            f"DSM ended the pull of {name}, and the image on the NAS is the same as before: it "
+            "was up to date already, or the pull failed. Nothing needs recreating."
+        )
+    return format_status(
+        f"Pulled {name}. A container already running the old image keeps it until "
+        "it's recreated (control_project action=build for a project)."
+    )
+
+
 async def pull_image(client: DsmClient, repository: str, tag: str = "latest") -> str:
     operation = "Pull image"
     repo, tag = _check_image_name(operation, repository, tag)
+    name = f"{repo}:{tag}"
+    before = _find(await _all_images(client, operation), repo, tag)
     started = as_dict(
         await call(
             client,
@@ -110,28 +199,25 @@ async def pull_image(client: DsmClient, repository: str, tag: str = "latest") ->
     task_id = started.get("task_id")
     if not isinstance(task_id, str) or not task_id:
         return format_status(
-            f"DSM accepted the pull of {repo}:{tag} but gave no task to follow. Check "
+            f"DSM accepted the pull of {name} but gave no task to follow. Check "
             "list_images in a while."
         )
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + PULL_WAIT
-    status: dict[str, Any] = {}
-    while True:
-        status = as_dict(
-            await call(client, operation, IMAGE_API, "pull_status", {"task_id": dsm_str(task_id)})
-        )
-        if status.get("finished") is True or loop.time() >= deadline:
-            break
-        await asyncio.sleep(PULL_INTERVAL)
-    got = status.get("downloaded")
-    progress = f" ({size(got)} downloaded so far)" if isinstance(got, int) and got > 0 else ""
-    if status.get("finished") is True:
+    pull = await _follow(client, operation, task_id)
+    if pull.finished:
+        images = await read_back(_all_images(client, operation))
+        if images is None:
+            return unconfirmed(f"the pull of {name}", "list_images")
+        return _finished_pull(name, before, _find(images, repo, tag))
+    if pull.unread:
         return format_status(
-            f"Pulled {repo}:{tag}. A container already running the old image keeps it until "
-            "it's recreated (control_project action=build for a project)."
+            f"The status of the pull of {name} couldn't be read ({pull.unread}); it may still be "
+            "under way in Container Manager. Check list_images in a while before pulling it again.",
+            success=False,
         )
+    got = pull.status.get("downloaded")
+    progress = f" ({size(got)} downloaded so far)" if isinstance(got, int) and got > 0 else ""
     return format_status(
-        f"Pulling {repo}:{tag} is still under way in Container Manager{progress}. It goes on "
+        f"Pulling {name} is still under way in Container Manager{progress}. It goes on "
         "without this call: check list_images in a while. Don't start the same pull again."
     )
 
@@ -167,9 +253,10 @@ async def delete_image(client: DsmClient, repository: str, tag: str = "latest") 
             suggestion="Delete or recreate those containers on another image first.",
         )
     await call(client, operation, IMAGE_API, "delete", {"name": dsm_str(repo), "tag": dsm_str(tag)})
-    left = [i for i in await _all_images(client, operation)
-            if i.get("repository") == repo and tag in _tags(i)]  # fmt: skip
-    if left:
+    images_after = await read_back(_all_images(client, operation))
+    if images_after is None:
+        return unconfirmed(f"the delete of the image {repo}:{tag}", "list_images")
+    if any(i.get("repository") == repo and tag in _tags(i) for i in images_after):
         return format_status(
             f"DSM accepted the delete, but {repo}:{tag} is still listed.", success=False
         )

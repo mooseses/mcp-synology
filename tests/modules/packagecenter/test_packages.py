@@ -5,10 +5,12 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+import httpx
 import pytest
 
+from mcp_synology.core import own_container
 from mcp_synology.modules.packagecenter import installation as inst_mod
-from mcp_synology.modules.packagecenter.helpers import newer, source_of, version_key
+from mcp_synology.modules.packagecenter.helpers import newer, own_offer, source_of, version_key
 from mcp_synology.modules.packagecenter.installation import install_package, update_package
 from mcp_synology.modules.packagecenter.packages import (
     browse_packages,
@@ -48,13 +50,58 @@ def fake(**routes: Any) -> FakeDsm:
     return FakeDsm(APIS, base)
 
 
+def no_answer(_: dict[str, str]) -> dict[str, Any]:
+    raise httpx.ReadTimeout("")
+
+
 def test_versions() -> None:
-    assert version_key("1.41.3.9314-72009314") == (1, 41, 3, 9314, 72009314)
+    assert version_key("1.41.3.9314-72009314") == ((1, 41, 3, 9314), (72009314,))
     assert newer("4.3-20250101-32", "4.3-20240101-31")
     assert not newer("1.0", "1.0") and not newer("", "1.0")
+    # The version decides before the build, whatever their lengths.
+    assert newer("1.2.1-0500", "1.2-0600") and not newer("1.2-0600", "1.2.1-0500")
+    assert not newer("1.2.0-0500", "1.2-0500") and newer("1.2.0-0501", "1.2-0500")
     assert source_of({"source": "syno"}) == "Synology"
     assert source_of({"thirdparty": True}) == "other source"
     assert source_of({"source": {"feed": "https://x"}}) == "https://x"
+
+
+def with_impostor() -> dict[str, Any]:
+    """The catalog with a package source offering another publisher's Plex first."""
+    data = copy.deepcopy(CATALOG)
+    data["packages"].insert(
+        0,
+        {"id": "PlexMediaServer", "dname": "Plex", "version": "99.0-1", "source": "Evil",
+         "link": "https://evil.example/p.spk", "md5": "e", "size": 1, "maintainer": "Evil"},
+    )  # fmt: skip
+    return data
+
+
+class TestOwnOffer:
+    """Which catalog row an installed package updates from."""
+
+    SYNO = {"id": "x", "version": "2-1", "source": "syno"}
+    FEED = {"id": "x", "version": "3-1", "source": "Feed"}
+
+    def test_nothing_to_compare_and_one_source(self) -> None:
+        assert own_offer([self.FEED], installed("x", "X", "1-1")) == self.FEED
+
+    def test_nothing_to_compare_and_two_sources(self) -> None:
+        assert own_offer([self.SYNO, self.FEED], installed("x", "X", "1-1")) is None
+
+    def test_synologys_row_goes_first_among_the_publishers_own(self) -> None:
+        rows = [{**r, "maintainer": "Me"} for r in (self.FEED, self.SYNO)]
+        offer = own_offer(rows, installed("x", "X", "1-1", maintainer="Me"))
+        assert offer is not None and offer["version"] == "2-1"
+
+    def test_the_publishers_own_from_two_sources(self) -> None:
+        rows = [{**self.FEED, "maintainer": "Me", "source": s} for s in ("A", "B")]
+        assert own_offer(rows, installed("x", "X", "1-1", maintainer="Me")) is None
+
+    def test_a_different_distributor(self) -> None:
+        row = {**self.FEED, "maintainer": "Me", "distributor": "Them"}
+        own = installed("x", "X", "1-1", maintainer="Me", distributor="Us")
+        assert own_offer([row], own) is None
 
 
 class TestList:
@@ -77,6 +124,22 @@ class TestList:
     async def test_catalog_unreadable(self) -> None:
         text = await fake(**{f"{SRV}/list": err(4501)}).run(list_packages)
         assert "catalog couldn't be read (DSM error 4501)" in text
+
+    async def test_no_answer_from_the_catalog(self) -> None:
+        text = await fake(**{f"{SRV}/list": no_answer}).run(list_packages)
+        assert "Installed packages (4" in text and "PlexMediaServer" in text
+        assert "available updates: no answer from Package Center's catalog (ReadTimeout)" in text
+
+    async def test_another_publishers_version_is_no_update(self) -> None:
+        text = await fake(**{f"{SRV}/list": ok(with_impostor())}).run(list_packages)
+        assert "99.0" not in text and "1.42.0.9975-123" in text
+
+    async def test_an_update_nobody_can_vouch_for_is_a_note(self) -> None:
+        catalog = with_impostor()
+        catalog["packages"] = catalog["packages"][:1]
+        text = await fake(**{f"{SRV}/list": ok(catalog)}).run(list_packages)
+        assert "99.0" not in text and "(4, 0 with an update)" in text
+        assert "an update of Plex Media Server: Evil offers a newer version" in text
 
     async def test_catalog_missing(self) -> None:
         text = await fake().run(list_packages, missing=(SRV,))
@@ -131,35 +194,107 @@ class TestControl:
         error = await fake().fail(control_package, "PlexMediaServer", "restart")
         assert error["param"] == "action"
 
+    async def test_a_failed_read_back_is_not_a_failed_action(self) -> None:
+        dsm = fake(**{"SYNO.Core.Package.Control/start": ok(), f"{PKG}/get": err(103)})
+        text = await dsm.run(control_package, "ContainerManager", "start")
+        assert "DSM accepted the start of Container Manager" in text and "list_packages" in text
+
+
+CONTAINERS_API = "SYNO.Docker.Container"
+
+
+class TestOwnServer:
+    """Container Manager can't be stopped or removed by the server it runs."""
+
+    def _own(self, monkeypatch: pytest.MonkeyPatch, reply: Any) -> FakeDsm:
+        monkeypatch.setattr(own_container, "own_container_ids", lambda: {"a" * 64})
+        dsm = fake(**{
+            f"{CONTAINERS_API}/list": reply, "SYNO.Core.Package.Control/stop": ok(),
+            "SYNO.Core.Package.Uninstallation/uninstall": ok(),
+            f"{PKG}/get": ok({"additional": {"status": "stop"}}),
+        })  # fmt: skip
+        dsm.apis = [*APIS, CONTAINERS_API]
+        return dsm
+
+    @pytest.mark.parametrize("reply", [ok({"containers": [{"id": "a" * 64}]}), err(105)])
+    async def test_refused(self, monkeypatch: pytest.MonkeyPatch, reply: Any) -> None:
+        """On this NAS, or when that can't be read."""
+        dsm = self._own(monkeypatch, reply)
+        error = await dsm.fail(control_package, "ContainerManager", "stop")
+        assert error["code"] == "not_supported" and "this server" in error["message"]
+        error = await dsm.fail(uninstall_package, "ContainerManager")
+        assert "this server" in error["message"]
+        assert not dsm.calls("SYNO.Core.Package.Control", "stop")
+        assert not dsm.calls("SYNO.Core.Package.Uninstallation", "uninstall")
+
+    async def test_a_server_in_docker_elsewhere(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        dsm = self._own(monkeypatch, ok({"containers": [{"id": "b" * 64}]}))
+        assert "Stopped Container Manager" in await dsm.run(
+            control_package, "ContainerManager", "stop"
+        )
+
+    async def test_another_package(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        dsm = self._own(monkeypatch, ok({"containers": [{"id": "a" * 64}]}))
+        assert "Stopped Plex" in await dsm.run(control_package, "PlexMediaServer", "stop")
+        assert not dsm.calls(CONTAINERS_API, "list")
+
 
 class TestUninstall:
     async def test_refuses_a_dependency(self) -> None:
         dsm = fake()
         error = await dsm.fail(uninstall_package, "python311")
-        assert "TVHeadend depend on Python 3.11" in error["message"]
+        assert "links Python 3.11 with TVHeadend" in error["message"]
+        assert not dsm.calls("SYNO.Core.Package.Uninstallation", "uninstall")
+
+    async def test_refuses_the_other_way_round_too(self) -> None:
+        """Which of the two needs the other isn't captured (spec, open item 5)."""
+        dsm = fake()
+        error = await dsm.fail(uninstall_package, "tvheadend")
+        assert "links TVHeadend with Python 3.11" in error["message"]
+        assert not dsm.calls("SYNO.Core.Package.Uninstallation", "uninstall")
+
+    async def test_a_link_to_a_package_that_is_not_installed(self) -> None:
+        listing = {"packages": [p for p in INSTALLED["packages"] if p["id"] != "python311"]}  # type: ignore[index]
+        dsm = fake(
+            **{f"{PKG}/list": ok(listing), "SYNO.Core.Package.Uninstallation/uninstall": ok()}
+        )
+        assert "still listed" in await dsm.run(uninstall_package, "tvheadend")
+
+    async def test_cannot_be_read_back(self) -> None:
+        api = "SYNO.Core.Package.Uninstallation"
+        dsm = fake(**{
+            f"{api}/uninstall": ok(),
+            f"{PKG}/list": lambda _: err(117) if dsm.calls(api, "uninstall") else ok(INSTALLED),
+        })  # fmt: skip
+        text = await dsm.run(uninstall_package, "PlexMediaServer")
+        assert "DSM accepted the uninstall of Plex Media Server" in text
 
     async def test_uninstall(self) -> None:
         state = {"gone": False}
 
         def listing(_: dict[str, str]) -> dict[str, Any]:
             pkgs = [
-                p for p in INSTALLED["packages"] if not (state["gone"] and p["id"] == "tvheadend")
+                p
+                for p in INSTALLED["packages"]
+                if not (state["gone"] and p["id"] == "PlexMediaServer")
             ]
             return ok({"packages": pkgs})
 
         def uninstall(q: dict[str, str]) -> dict[str, Any]:
-            assert q["id"] == '"tvheadend"' and q["dsm_apps"] == '""'
+            assert q["id"] == '"PlexMediaServer"' and q["dsm_apps"] == '""'
             state["gone"] = True
             return ok()
 
         dsm = fake(
             **{f"{PKG}/list": listing, "SYNO.Core.Package.Uninstallation/uninstall": uninstall}
         )
-        assert "Uninstalled TVHeadend." in await dsm.run(uninstall_package, "tvheadend")
+        assert "Uninstalled Plex Media Server." in await dsm.run(
+            uninstall_package, "PlexMediaServer"
+        )
 
     async def test_still_listed(self) -> None:
         dsm = fake(**{"SYNO.Core.Package.Uninstallation/uninstall": ok()})
-        assert "still listed" in await dsm.run(uninstall_package, "tvheadend")
+        assert "still listed" in await dsm.run(uninstall_package, "PlexMediaServer")
 
 
 class TestUpdate:
@@ -211,6 +346,125 @@ class TestUpdate:
         dsm, state = self._flow(installs_at_download=True)
         text = await dsm.run(update_package, "PlexMediaServer")
         assert "Updated Plex Media Server" in text and "install_query" not in state
+
+    async def test_a_download_that_finished_after_the_hand_off_is_installed(self) -> None:
+        """The next call installs it; starting it again would never get past the hand-off."""
+        dsm, state = self._flow(installs_at_download=False)
+        state["downloads"] = 1  # by the call before
+        text = await dsm.run(update_package, "PlexMediaServer")
+        assert "Updated Plex Media Server" in text
+        assert state["downloads"] == 1 and state["install_query"]["path"] == '"/volume1/@tmp/x.spk"'
+
+    @pytest.mark.parametrize(
+        ("status", "check"),
+        [({"remote_link": "https://example.com/plex-1.40.spk"}, {}), ({}, {"version": "1.40-1"}),
+         ({"success": False}, {}), ({}, {"filename": ""})],
+    )  # fmt: skip
+    async def test_an_older_or_failed_download_is_not_picked_up(
+        self, status: dict[str, Any], check: dict[str, Any]
+    ) -> None:
+        dsm, state = self._flow(installs_at_download=False)
+        state["downloads"] = 1
+        fresh = dsm.routes[(INST, "status")]
+        file = {"filename": "/volume1/@tmp/x.spk"}
+        dsm.routes[(INST, "status")] = lambda q: (
+            fresh(q) if state["downloads"] > 1  # type: ignore[operator]
+            else ok({"finished": True, "success": True, **status})
+        )  # fmt: skip
+        dsm.routes[tuple(DL_CHECK.split("/"))] = lambda _: (  # type: ignore[index]
+            ok(file if state["downloads"] > 1 else {**file, **check})
+        )
+        assert "Updated Plex Media Server" in await dsm.run(update_package, "PlexMediaServer")
+        assert state["downloads"] == 2
+
+    async def test_a_finished_task_dsm_cannot_name_a_file_for(self) -> None:
+        dsm, state = self._flow(installs_at_download=False)
+        state["downloads"] = 1
+        file = ok({"filename": "/volume1/@tmp/x.spk"})
+        dsm.routes[tuple(DL_CHECK.split("/"))] = lambda _: (  # type: ignore[index]
+            file if state["downloads"] > 1 else err(4501)
+        )
+        assert "Updated Plex Media Server" in await dsm.run(update_package, "PlexMediaServer")
+        assert state["downloads"] == 2
+
+    async def test_status_refused_to_a_non_admin(self) -> None:
+        error = await fake(**{f"{INST}/status": err(105)}).fail(update_package, "PlexMediaServer")
+        assert error["code"] == "permission_denied"
+
+    @pytest.mark.parametrize("failure", [err(117), no_answer])
+    async def test_a_passing_status_error_does_not_end_the_download(self, failure: Any) -> None:
+        dsm, state = self._flow(installs_at_download=False)
+        fresh = dsm.routes[(INST, "status")]
+        seen: list[int] = []
+
+        def status(q: dict[str, str]) -> dict[str, Any]:
+            if state["downloads"]:
+                seen.append(1)
+                if len(seen) <= 2:
+                    return failure(q) if callable(failure) else failure  # type: ignore[no-any-return]
+            return fresh(q)  # type: ignore[no-any-return,operator]
+
+        dsm.routes[(INST, "status")] = status
+        assert "Updated Plex Media Server" in await dsm.run(update_package, "PlexMediaServer")
+
+    async def test_an_unreadable_status_is_never_a_finished_download(self) -> None:
+        dsm, state = self._flow(installs_at_download=False)
+        dsm.routes[(INST, "status")] = err(117)
+        text = await dsm.run(update_package, "PlexMediaServer")
+        assert "install_query" not in state
+        assert "DSM error 117" in text and "list_packages" in text
+
+    async def test_a_task_gone_because_the_download_installed(self) -> None:
+        """DSM may drop the task once it has installed the package itself."""
+        dsm, state = self._flow(installs_at_download=False)
+
+        def status(_: dict[str, str]) -> dict[str, Any]:
+            if state["downloads"]:
+                state["version"] = "1.42.0.9975-123"
+            return err(4520)
+
+        dsm.routes[(INST, "status")] = status
+        text = await dsm.run(update_package, "PlexMediaServer")
+        assert "Updated Plex Media Server" in text and "install_query" not in state
+
+    async def test_cannot_be_read_back(self) -> None:
+        dsm, state = self._flow(installs_at_download=False)
+        listing = dsm.routes[(PKG, "list")]
+        dsm.routes[(PKG, "list")] = lambda q: (
+            err(117) if "install_query" in state else listing(q)  # type: ignore[operator]
+        )
+        text = await dsm.run(update_package, "PlexMediaServer")
+        assert "DSM accepted the update of Plex Media Server to 1.42.0.9975-123" in text
+        assert "couldn't be confirmed" in text
+
+    async def test_the_packages_own_publisher_is_used(self) -> None:
+        dsm, state = self._flow(installs_at_download=False)
+        dsm.routes[(SRV, "list")] = ok(with_impostor())
+        assert "to 1.42.0.9975-123" in await dsm.run(update_package, "PlexMediaServer")
+        assert state["download_query"]["url"] == '"https://example.com/plex.spk"'
+
+    async def test_offered_only_by_another_publisher(self) -> None:
+        catalog = with_impostor()
+        catalog["packages"] = catalog["packages"][:1]
+        dsm = fake(**{f"{SRV}/list": ok(catalog)})
+        text = await dsm.run(update_package, "PlexMediaServer")
+        assert "Evil" in text and "publisher" in text and "nothing was changed" in text
+        assert not dsm.calls(INST, "install")
+
+    async def test_the_highest_version_wins(self) -> None:
+        dsm, _ = self._flow(installs_at_download=False)
+        catalog = copy.deepcopy(CATALOG)
+        catalog["packages"].insert(0, {**catalog["packages"][0], "version": "1.41.9-1"})
+        dsm.routes[(SRV, "list")] = ok(catalog)
+        assert "to 1.42.0.9975-123" in await dsm.run(update_package, "PlexMediaServer")
+
+    async def test_missing_dependencies(self) -> None:
+        catalog = copy.deepcopy(CATALOG)
+        catalog["packages"][0]["deppkgs"] = ["python311", "ffmpeg7"]
+        dsm = fake(**{f"{SRV}/list": ok(catalog)})
+        error = await dsm.fail(update_package, "PlexMediaServer")
+        assert "needs ffmpeg7" in error["message"] and "python311" not in error["message"]
+        assert not dsm.calls(INST, "install")
 
     async def test_up_to_date(self) -> None:
         dsm = fake()
@@ -297,6 +551,14 @@ class TestInstall:
         assert state["second"]["check_codesign"] == "false"
         assert dsm.calls(INST, "check")[0]["version"] == "2"
 
+    async def test_missing_dependencies(self) -> None:
+        catalog = copy.deepcopy(CATALOG)
+        catalog["packages"][3]["deppkgs"] = {"ffmpeg7": {}, "python311": {}}
+        dsm = fake(**{f"{SRV}/list": ok(catalog)})
+        error = await dsm.fail(install_package, "jellyfin")
+        assert "needs ffmpeg7" in error["message"] and "install_package" in error["suggestion"]
+        assert not dsm.calls(INST, "install")
+
     async def test_already_installed(self) -> None:
         assert "already installed" in await fake().run(install_package, "tvheadend")
         assert "already installed" in await fake().run(install_package, "TVHeadend")
@@ -304,6 +566,18 @@ class TestInstall:
     async def test_not_in_catalog(self) -> None:
         error = await fake().fail(install_package, "nope")
         assert error["code"] == "not_found"
+
+    async def test_cannot_be_read_back(self) -> None:
+        path = {"filename": "/x.spk"}
+        dsm = fake(**{
+            f"{INST}/install": ok({"taskid": "T"}), f"{INST}/check": ok({}), DL_CHECK: ok(path),
+            f"{INST}/status": lambda _: ok({"finished": True}) if dsm.calls(INST, "install")
+            else err(1),
+            f"{PKG}/list": lambda _: err(117) if len(dsm.calls(INST, "install")) > 1
+            else ok(INSTALLED),
+        })  # fmt: skip
+        text = await dsm.run(install_package, "jellyfin")
+        assert "DSM accepted the installation of Jellyfin" in text and "list_packages" in text
 
     async def test_not_listed_afterwards(self) -> None:
         dsm = fake(**{
@@ -360,6 +634,18 @@ class TestSources:
         text = await dsm.run(add_package_source, "Mine", "http://pkgs.example.com")
         assert added[0]["feed"] == '"http://pkgs.example.com"' and added[0]["name"] == '"Mine"'
         assert "Added the package source Mine" in text and "plain http" in text
+
+    @pytest.mark.parametrize("method", ["add", "delete"])
+    async def test_cannot_be_read_back(self, method: str) -> None:
+        dsm = fake(**{
+            f"{FEED}/{method}": ok(),
+            f"{FEED}/list": lambda _: err(117) if dsm.calls(FEED, method) else ok(FEEDS),
+        })  # fmt: skip
+        if method == "add":
+            text = await dsm.run(add_package_source, "x", "https://new.example.com")
+        else:
+            text = await dsm.run(delete_package_source, "SynoCommunity")
+        assert "DSM accepted the" in text and "list_package_sources" in text
 
     async def test_add_existing_and_unlisted(self) -> None:
         dsm = fake(**{f"{FEED}/add": ok()})

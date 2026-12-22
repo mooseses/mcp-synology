@@ -475,7 +475,7 @@ modules:
 
 **Settings:** none.
 
-**Tools.** `list_containers` shows every container with its status, uptime, image, project and live CPU and memory; `get_container` gives one container's ports, mounts, networks and restart policy (environment variables by name only, never their values); `get_container_logs` pages back through a container's log. A Compose project is started, stopped, restarted or rebuilt with `control_project`; after `pull_image` brings a newer image, `control_project action=build` puts it into use. Each write reads the state back and reports it.
+**Tools.** `list_containers` shows every container with its status, uptime, image, project and live CPU and memory; `get_container` gives one container's ports, mounts, networks and restart policy (environment variables by name only, never their values, and credentials in its command masked); `get_container_logs` pages back through a container's log. A Compose project is started, stopped, restarted or rebuilt with `control_project`; after `pull_image` brings a newer image, `control_project action=build` puts it into use. Each write reads the state back and reports it. When the server itself runs in Container Manager, the tools refuse to stop, rebuild or delete its own container and project. `delete_project` keeps the files in the project's folder unless asked otherwise.
 
 **Accounts.** An administrator account only: Container Manager answers no other account, so with any other account every tool returns `permission_denied`.
 
@@ -501,7 +501,7 @@ modules:
 
 **Settings:** none.
 
-**Tools.** `list_packages` shows each installed package's version and status, and the newer version Package Center's catalog offers. `browse_packages` searches the catalog, Synology's packages and those of every added source (SynoCommunity, for example). `update_package` and `install_package` download from the catalog and install, follow the download for up to 40 seconds, and finish on a second call if it takes longer.
+**Tools.** `list_packages` shows each installed package's version and status, and the newer version Package Center's catalog offers. `browse_packages` searches the catalog, Synology's packages and those of every added source (SynoCommunity, for example). `update_package` and `install_package` download from the catalog and install, follow the download for up to 40 seconds, and finish on a second call if it takes longer. An update comes only from the installed package's own publisher, and a package whose dependencies are missing is refused with their names.
 
 **Accounts.** An administrator account only: Package Center answers no other account, so with any other account every tool returns `permission_denied`.
 
