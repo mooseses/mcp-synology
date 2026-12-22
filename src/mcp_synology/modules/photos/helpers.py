@@ -36,10 +36,17 @@ from mcp_synology.core.errors import (
     DsmUnavailableError,
     ErrorCode,
     SynologyError,
+    names_its_code,
 )
-from mcp_synology.core.formatting import error_response
+from mcp_synology.core.formatting import NoSuggestion, error_response
 from mcp_synology.core.nas_paths import check_parts
 from mcp_synology.core.relogin import relogin_failure
+from mcp_synology.modules.params import (
+    DATE_WITH_ZONE_FIX,
+    DATE_WITH_ZONE_PROBLEM,
+    USER_TIME,
+    date_with_zone,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Sequence
@@ -65,7 +72,7 @@ def why_failed(e: SynologyError | httpx.TransportError) -> str:
     if isinstance(e, httpx.TransportError):
         return f"no answer from DSM ({type(e).__name__})"
     text = str(e).rstrip(".")
-    return f"DSM error {e.code}: {text}" if e.code is not None else text
+    return f"DSM error {e.code}: {text}" if e.code is not None and not names_its_code(e) else text
 
 
 @dataclass(frozen=True)
@@ -211,11 +218,11 @@ def in_reply_quotes(name: object, marks: str = '"') -> bool:
     return len(text) >= 3 and text[0] == text[-1] and text[0] in marks
 
 
-def with_quotes_hint(suggestion: str | None, name: object) -> str | None:
+def with_quotes_hint(suggestion: str, name: object) -> str:
     """``suggestion``, with `QUOTES_HINT` added when ``name`` is in a reply's quotes."""
     if not in_reply_quotes(name):
         return suggestion
-    return f"{suggestion} {QUOTES_HINT}" if suggestion else QUOTES_HINT
+    return f"{suggestion} {QUOTES_HINT}"
 
 
 def check_space(operation: str, space: str) -> Space:
@@ -230,6 +237,7 @@ def check_space(operation: str, space: str) -> Space:
         param="space",
         value=space,
         valid=list(SPACES),
+        suggestion=NoSuggestion("valid lists the spaces"),
     )
 
 
@@ -250,13 +258,14 @@ def invalid(
         param=param,
         value=value,
         valid=valid,
-        suggestion=suggestion,
+        suggestion=suggestion or NoSuggestion("the message or valid says what to pass"),
     )
 
 
-def not_found(
-    operation: str, message: str, *, param: str, value: Any, suggestion: str | None = None
-) -> NoReturn:
+USE_AN_ITEM = "Use an id from list_photos."
+
+
+def not_found(operation: str, message: str, *, param: str, value: Any, suggestion: str) -> NoReturn:
     error_response(
         ErrorCode.NOT_FOUND,
         f"{operation} failed: {message}",
@@ -717,6 +726,7 @@ class Photos:
                 "used in a smart album condition here.",
                 param=param,
                 value=place_id,
+                suggestion="Use another place: list_photo_collections type=place lists them.",
             )
         return int(node["id"])
 
@@ -978,8 +988,11 @@ def parse_expires(operation: str, value: str) -> int:
         return 0
     problem = "isn't a date or date-time"
     when: datetime.datetime | None = None
+    advice = "pass never, a date-time with a zone, or YYYY-MM-DD (the end of that day UTC)"
     try:
-        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        if date_with_zone(text):
+            problem, advice = DATE_WITH_ZONE_PROBLEM, DATE_WITH_ZONE_FIX
+        elif re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
             day = datetime.date.fromisoformat(text)
             when = datetime.datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=datetime.UTC)
         else:
@@ -994,8 +1007,7 @@ def parse_expires(operation: str, value: str) -> int:
     if when is None:
         invalid(
             operation,
-            f"expires {value!r} {problem}: pass YYYY-MM-DD (the end of that day, UTC), a "
-            "date-time with an offset such as 2026-10-25T23:59:59-04:00, or never.",
+            f"expires {value!r} {problem}: {advice}. {USER_TIME}",
             param="expires",
             value=value,
         )

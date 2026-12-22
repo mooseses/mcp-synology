@@ -8,28 +8,35 @@ import base64
 import json
 import logging
 import re
+import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
 import respx
 from mcp.client import Client
+from mcp.server.apps import Apps
 from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import TypeAdapter, ValidationError
+from mcp.server.mcpserver.exceptions import InvalidSignature, ToolError
+from mcp.server.mcpserver.tools import Tool
+from pydantic import AfterValidator, Field, TypeAdapter, ValidationError
+from pydantic.fields import FieldInfo
+from typing_extensions import TypeAliasType
 
 from mcp_synology.core.formatting import forges
 from mcp_synology.modules import PermissionTier
 from mcp_synology.modules.filestation import instructions as fs_instructions
+from mcp_synology.modules.params import NumberIsText
 from mcp_synology.modules.photos import MODULE_INFO as PHOTOS_INFO
 from mcp_synology.modules.photos.helpers import FOLDER_PARAMS
 from mcp_synology.server import create_server
 from mcp_synology.server.arguments import (
     _compact_schema,
+    _parsed_parameters,
     _refuse_text_the_sdk_would_parse,
-    _sdk_parses,
+    _takes_text,
 )
 from mcp_synology.server.instructions import (
     _BASE_INSTRUCTIONS,
@@ -323,11 +330,16 @@ class TestInstructionsPerModule:
 
     @pytest.mark.parametrize("module", ["filestation", "photos", "downloadstation"])
     async def test_read_tools_name_no_write_tools(self, module: str) -> None:
-        """A READ tool's description and schema don't name the module's WRITE tools (#318)."""
+        """A READ tool's description and schema don't name the module's WRITE tools (#318),
+        except the discovery tools' list of what's withheld and how to enable it (#904)."""
         server = create_server(make_test_config(modules={module: {"enabled": True}}))
         tools, _ = await _served(server)
+        discovery = set(_MODULE_REGISTRY[module].MODULE_INFO.discovery_tools)
         for tool in tools:
-            text = (tool.description or "") + json.dumps(tool.input_schema)
+            description = tool.description or ""
+            if tool.name in discovery:
+                description = re.sub(r" Withheld: [^.]*\.", "", description)
+            text = description + json.dumps(tool.input_schema)
             for name in _write_tools(module):
                 assert not re.search(rf"\b{name}\b", text), (tool.name, name)
 
@@ -556,6 +568,30 @@ class TestSharedClientManagerLifecycle:
         assert client2 is fake_client
         # __aenter__ should still only have been called once
         fake_client.__aenter__.assert_awaited_once()
+
+    async def test_a_remembered_refusal_reads_the_credentials_off_the_loop(self) -> None:
+        """Once a login refusal is remembered (#447), each call resolves the credentials again
+        to compare them: in a worker thread, so a slow keyring holds no other call (#973)."""
+        manager = SharedClientManager(make_test_config())
+        loop_thread = threading.get_ident()
+        threads: list[int] = []
+
+        def resolve(_config: object) -> tuple[str, str, None]:
+            threads.append(threading.get_ident())
+            return ("admin", "secret", None)
+
+        from mcp_synology.core.errors import AuthenticationError
+
+        refusals = MagicMock(any=True)
+        refusals.check.side_effect = AuthenticationError("refused before", code=400)
+        manager._login_refusals = refusals
+        with (
+            patch("mcp_synology.server.manager.resolve_credentials", resolve),
+            pytest.raises(AuthenticationError),
+        ):
+            await manager.get_client()
+
+        assert threads and all(thread != loop_thread for thread in threads)
 
     async def test_get_client_https(self) -> None:
         config = make_test_config(connection={"host": "nas", "port": 5001, "https": True})
@@ -1764,7 +1800,7 @@ class TestIdParameters:
     # and `space` only says IDs belong to one space.
     TEXT_IDS = frozenset(
         {
-            ("get_download_info", "task_id"),
+            ("get_download_info", "task_ids"),
             ("delete_download", "task_ids"),
             ("pause_download", "task_ids"),
             ("resume_download", "task_ids"),
@@ -2231,7 +2267,24 @@ class TestInstructionComments:
 # +436 by #861: delete_files, move_files and rename say a path a running copy, move or restore
 # is still writing is refused until it ends.
 # +155 by #658: they say what a running move or restore is still taking away is refused too.
-PAYLOAD_BUDGET_CHARS = 72_361
+# +2,021 by #997: every parameter that takes an exact time says the user's time is in their own
+# zone, not UTC, and to end the date-time with their offset at that time or ask (nine parameters,
+# one shared sentence; mtime_to points there); a date alone is a UTC day, for the user's day pass
+# a date-time (seven of them); list_recordings' and download_recording's examples have a zone
+# placeholder. +72 by #997's pre-QA r8: the sentence says the placeholder's sign is + or -.
+# +9 by pre-QA r11: photo_request's expires says `never` is create's default again.
+# +51 by #998: get_download_info takes task_ids, one or more (its description and parameter).
+# +38 by #900: list_recycle_bin's share says your own home folder's bin is `home`.
+# +1,939 by #904: each module's discovery tools (seven) carry the connection rule, since some
+# clients never deliver the server instructions (Claude Desktop's chat) or cut them (Claude Code).
+# +1,141 by #904's pre-QA r1 and r2: the connection rule follows SERVER IDENTITY's wording (a named
+# connection, and what the user set or said makes one the default or says which to use).
+# +57 by #1009: photo_share_link says to ask before turning on public access the user didn't ask
+# for (a model made an album public unasked in two live rounds).
+# +387 by #904's tier 1: copy_files and move_files say to search, count and confirm first for
+# files the user names by a pattern or description
+# (MOVING AND ORGANIZING FILES, which Claude Desktop's chat doesn't deliver).
+PAYLOAD_BUDGET_CHARS = 78_076
 
 
 class TestPayloadBudget:
@@ -2839,23 +2892,23 @@ class TestValidationErrorsQuoteNothing:
 
 
 class TestTextTheSdkWouldParse:
-    """#621 (pre-QA r6 on #615): the SDK parses a text argument as JSON for a parameter not
-    typed plain `str` and keeps a non-string result, so `album_name="null"` arrived as None
-    and the call ran unfiltered. Text the SDK would turn into something else is refused,
-    unquoted, before any request."""
+    """#621 (pre-QA r6 on #615): the SDK parses a text argument as JSON for a parameter that
+    doesn't take text as sent (`_takes_text`, #994) and keeps a non-string result, so
+    `album_name="null"` arrived as None and the call ran unfiltered. Text the SDK would turn
+    into something else is refused, unquoted, before any request."""
 
     @pytest.mark.parametrize("value", ["null", "[1]", "{}", " null "])
     @pytest.mark.parametrize(
         ("tool", "base"),
         [
             ("list_photos", {}),
-            ("list_files", {"path": "/video"}),
+            ("list_photos", {"space": "personal"}),
         ],
     )
     async def test_it_is_refused_unquoted(
         self, tool: str, base: dict[str, Any], value: str
     ) -> None:
-        param = {"list_photos": "album_name", "list_files": "pattern"}[tool]
+        param = "folder_path" if base else "album_name"
         server = create_server(make_test_config(modules=ALL_MODULES))
         with respx.mock(assert_all_called=False) as router:
             route = router.route().respond(500)
@@ -2890,15 +2943,23 @@ class TestTextTheSdkWouldParse:
         [
             ("rename", {"path": "/video/a"}),
             ("list_files", {}),
-            ("get_download_info", {}),
+            ("get_dir_size", {}),
+            ("search_files", {"folder_path": "/video"}),
+            ("list_files", {"path": "/video"}),
         ],
     )
-    async def test_a_plain_str_parameter_gets_its_text_as_sent(
+    async def test_a_parameter_taking_text_gets_it_as_sent(
         self, tool: str, args: dict[str, Any], value: str
     ) -> None:
         """Pre-QA on #622: the SDK leaves a plain `str` argument as given, so a folder named
-        `[2024]` can still be a rename's new name: not refused, and the SDK keeps the text."""
-        param = {"rename": "new_name", "list_files": "path", "get_download_info": "task_id"}[tool]
+        `[2024]` can still be a rename's new name: not refused, and the SDK keeps the text. Since
+        mcp 2.4 it does the same for `str | None` (#994): `list_files pattern="null"`."""
+        param = {
+            "rename": "new_name",
+            "list_files": "pattern" if args else "path",
+            "get_dir_size": "path",
+            "search_files": "pattern",
+        }[tool]
         server = create_server(make_test_config(modules=ALL_MODULES))
         with respx.mock(assert_all_called=False) as router:
             route = router.route().respond(500)
@@ -2934,25 +2995,163 @@ class TestTextTheSdkWouldParse:
                     refused = True
                 assert refused is replaced, (name, key, value)
                 checked += 1
-        assert checked > 50, checked
+        # 17 since mcp 2.4 (#994): it keeps a `str | None` argument's text, so what's left is
+        # `NumberIsText | None` and `file_task`'s `action`.
+        assert checked > 10, checked
 
     async def test_the_parameters_checked_are_the_ones_the_sdk_parses(self) -> None:
-        """`_sdk_parses` reads the served schema; the SDK decides by the annotation
-        (`pre_parse_json`: `annotation is not str`). They must agree on every parameter of
-        every tool, or text is refused that would arrive as sent, or let through to be
-        replaced."""
+        """`_parsed_parameters` reads each tool function's annotations (#994: the served
+        schema of `str | None` and `NumberIsText | None` is the same); the SDK decides in
+        `pre_parse_json`. They must agree on every parameter of every tool, or text is refused
+        that would arrive as sent, or let through to be replaced. Asked of the SDK itself: does
+        it replace `[1]`, which it parses for any parameter it reads as JSON."""
         server = create_server(make_test_config(modules=ALL_MODULES))
-        # The SDK's own list, before the compaction (#163) drops `anyOf` null.
-        served = {t.name: t for t in await MCPServer.list_tools(server)}
         checked = 0
+        kinds = set()
         for name, tool in server._tool_manager._tools.items():
-            raw = (served[name].input_schema or {}).get("properties", {})
+            # The record the server reads, not a fresh reading.
+            parsed = server._synology_parsed[name]
+            assert parsed == _parsed_parameters(tool.fn), name
             for field_name, field in tool.fn_metadata.arg_model.model_fields.items():
                 key = field.alias or field_name
-                sdk = field.annotation is not str
-                assert _sdk_parses(raw.get(key)) is sdk, (name, key, raw.get(key))
+                sdk = tool.fn_metadata.pre_parse_json({key: "[1]"})[key] != "[1]"
+                assert parsed.get(key) is sdk, (name, key, field.annotation)
+                kinds.add(sdk)
                 checked += 1
         assert checked > 200, checked
+        assert kinds == {True, False}
+
+    @pytest.mark.parametrize(
+        ("annotation", "takes_text"),
+        [
+            (str, True),
+            (str | None, True),
+            (str | int | None, True),
+            (Annotated[str, Field(description="d")] | None, True),
+            (Annotated[str, AfterValidator(str.strip)] | None, True),
+            (NumberIsText, True),
+            (NumberIsText | None, False),
+            (Literal["status", "stop"], False),
+            (list[str], False),
+            (list[str] | None, False),
+            (int | None, False),
+            (bool, False),
+            (str | bool | float | None, True),
+            (TypeAliasType("Text", str | None), True),
+            (TypeAliasType("Name", NumberIsText | None), False),
+        ],
+    )
+    def test_takes_text_follows_the_sdk(self, annotation: Any, takes_text: bool) -> None:
+        """#994: `_takes_text` reads a type as mcp 2.4 does; the SDK's own function is the
+        reference (a test may reach into the SDK, the server may not)."""
+        from mcp.server.mcpserver.utilities.func_metadata import _takes_text as sdk_takes_text
+
+        assert _takes_text(annotation) is takes_text
+        assert sdk_takes_text(FieldInfo.from_annotation(annotation)) is takes_text
+
+    def test_the_first_tool_registered_under_a_name_is_the_one_recorded(self) -> None:
+        """#994: the SDK keeps the first tool registered under a name (a second `add_tool`
+        returns the existing one), so the record of parsed parameters keeps the first too."""
+        server = _SynologyServer()
+
+        def first(value: str | None = None) -> str:
+            return str(value)
+
+        def second(value: list[str] | None = None) -> str:
+            return str(value)
+
+        server.add_tool(first, name="t")
+        server.add_tool(second, name="t")
+        assert server._tool_manager.get_tool("t").fn is first  # the SDK keeps the first
+        assert server._synology_parsed["t"] == {"value": False}
+
+    def test_a_tool_the_sdk_refuses_leaves_no_record(self) -> None:
+        """#994: the record is written after the SDK takes the tool, so a registration it
+        refuses doesn't leave one for the next tool under that name to inherit."""
+        server = _SynologyServer()
+
+        def refused(value: list[str] | None = None, _x: int = 0) -> str:
+            return str(value)
+
+        def accepted(value: str | None = None) -> str:
+            return str(value)
+
+        with pytest.raises(InvalidSignature):
+            server.add_tool(refused, name="t")
+        assert "t" not in server._synology_parsed
+        server.add_tool(accepted, name="t")
+        assert server._synology_parsed["t"] == {"value": False}
+
+    def test_the_constructor_refuses_tools_that_skip_add_tool(self) -> None:
+        """#994: the SDK takes `tools=` without `add_tool`, keeping the last of two with one
+        name, so the record could follow another function than the one the SDK keeps. It
+        isn't used; it's refused."""
+
+        def lf(pattern: str | None = None) -> str:
+            return str(pattern)
+
+        with pytest.raises(TypeError, match="add_tool only"):
+            _SynologyServer(tools=[Tool.from_function(lf)])
+
+    def test_an_extensions_tools_are_recorded(self) -> None:
+        """#994: an extension's tools go through `add_tool`, so they're recorded, and the
+        first of two with one name is the one both the SDK and the record keep."""
+        apps = Apps()
+        apps.add_html_resource("ui://t", "<p></p>")
+
+        @apps.tool(resource_uri="ui://t", name="t")
+        def first(value: str | None = None) -> str:
+            return str(value)
+
+        @apps.tool(resource_uri="ui://t", name="t")
+        def second(value: list[str] | None = None) -> str:
+            return str(value)
+
+        server = _SynologyServer(extensions=[apps])
+        assert server._tool_manager.get_tool("t").fn is first
+        assert server._synology_parsed["t"] == {"value": False}
+
+    async def test_a_parameter_not_recorded_counts_as_parsed(self) -> None:
+        """#994: `_parameters` counts a parameter with no record as parsed, which only
+        refuses more."""
+        server = _SynologyServer()
+
+        def tool(value: str | None = None) -> str:
+            return str(value)
+
+        server.add_tool(tool, name="u")
+        assert await server._parameters("u") == ({"value": {"type": "string"}}, set())
+        del server._synology_parsed["u"]
+        parameters = await server._parameters("u")
+        assert parameters is not None
+        assert parameters[1] == {"value"}
+
+    def test_a_tool_removed_and_added_again_gets_its_own_record(self) -> None:
+        """#994: `remove_tool` drops the record, so the next tool under that name isn't
+        judged by the last one's types."""
+        server = _SynologyServer()
+
+        def first(value: list[str] | None = None) -> str:
+            return str(value)
+
+        def second(value: str | None = None) -> str:
+            return str(value)
+
+        server.add_tool(first, name="t")
+        server.remove_tool("t")
+        server.add_tool(second, name="t")
+        assert server._synology_parsed["t"] == {"value": False}
+
+    def test_a_function_whose_annotations_cant_be_read_counts_every_parameter_parsed(
+        self,
+    ) -> None:
+        """#994: `_parsed_parameters` gives {} for annotations that don't resolve, so
+        `_parameters` counts every parameter as parsed, which only refuses more."""
+
+        def tool(pattern: NoSuchType) -> str:  # type: ignore[name-defined]  # noqa: F821
+            return pattern
+
+        assert _parsed_parameters(tool) == {}
 
     async def test_a_list_parameter_still_takes_a_json_string_list(self) -> None:
         """Claude Desktop sends lists as JSON strings; those are the SDK's to parse."""
@@ -3070,3 +3269,60 @@ class TestArgumentsThatCouldForgeAReplyLine:
 
         with pytest.raises(ToolError, match="invalid_parameter"):
             _refuse_forging_arguments(arguments)
+
+
+class TestRulesInDescriptions:
+    """#904: Claude Desktop's chat never delivers a local server's instructions, and Claude Code
+    cuts them at 4,096 characters, while both deliver tool descriptions. So each module's
+    discovery tools carry SERVER IDENTITY's connection rule, and on a connection that withholds
+    a module's tools, which ones and how to enable them (PERMISSIONS)."""
+
+    MODULES = ("system", "filestation", "photos", "downloadstation", "storage", "surveillance")
+
+    def test_every_module_names_its_discovery_tools(self) -> None:
+        from mcp_synology.server.registry import _MODULE_REGISTRY
+
+        assert set(_MODULE_REGISTRY) == set(self.MODULES)
+        for name, module in _MODULE_REGISTRY.items():
+            info = module.MODULE_INFO
+            tools = {t.name: t for t in info.tools}
+            assert info.discovery_tools, name
+            for tool in info.discovery_tools:
+                # Served on every tier, so a read-only connection carries the rules too.
+                assert tools[tool].permission_tier.name == "READ", (name, tool)
+
+    @pytest.mark.parametrize("permission", ["read", "write"])
+    async def test_discovery_tools_carry_the_rules(self, permission: str) -> None:
+        from mcp_synology.server.registry import _MODULE_REGISTRY
+
+        modules = {m: {"enabled": True, "permission": permission} for m in self.MODULES}
+        tools, _ = await _served(create_server(make_test_config(modules=modules)))
+        served = {t.name: t.description or "" for t in tools}
+        for name, module in _MODULE_REGISTRY.items():
+            info = module.MODULE_INFO
+            writes = [t.name for t in info.tools if t.permission_tier.name != "READ"]
+            for tool in info.discovery_tools:
+                text = served[tool]
+                assert "This is the 'test' NAS connection:" in text, tool
+                assert "use these tools only if it's this one" in text, tool
+                assert "ask which if there are several" in text, tool
+                assert "don't retry it on another" in text, tool
+                if permission == "read" and writes:
+                    assert f"Withheld: {', '.join(writes)}." in text, tool
+                    assert f"`permission: write` for {name}" in text, tool
+                else:
+                    assert "Withheld" not in text, tool
+        others = [
+            n
+            for n in served
+            if not any(n in m.MODULE_INFO.discovery_tools for m in _MODULE_REGISTRY.values())
+        ]
+        assert others and all("NAS connection" not in served[n] for n in others)
+
+    async def test_every_description_fits_claude_codes_cut(self) -> None:
+        """Claude Code 2.1.352 cuts a tool description after 4,096 characters (canary#11)."""
+        modules = {m: {"enabled": True, "permission": "read"} for m in self.MODULES}
+        for config in (modules, {m: {**v, "permission": "write"} for m, v in modules.items()}):
+            tools, _ = await _served(create_server(make_test_config(modules=config)))
+            for tool in tools:
+                assert len(tool.description or "") < 4096, tool.name

@@ -14,8 +14,8 @@ from mcp_synology.server.icons import _load_icons, _platform_label
 from mcp_synology.server.instructions import (
     _BASE_INSTRUCTIONS,
     _LOCAL_MACHINE_INSTRUCTIONS,
+    _description_notes,
     _fill_template,
-    _http_withheld_notice,
     _local_paths_notice,
     _module_sections,
     _read_instructions_file,
@@ -125,10 +125,9 @@ def create_server(
 
     if replacement is None:
         # A full replacement file is the user's own; everything else gets the notices.
-        # The permission notice from the plan before HTTP's withheld tools: those get a line
-        # of their own, since `permission: write` wouldn't bring them back.
-        instructions += _withheld_tools_notice(config, full_plan)
-        instructions += _http_withheld_notice(full_plan, withheld_tools)
+        # From the plan before HTTP's withheld tools: those get a line of their own, since
+        # `permission: write` wouldn't bring them back.
+        instructions += _withheld_tools_notice(config, full_plan, withheld_tools)
         local_paths = _local_paths_notice(config, plan, settings)
         if local_paths:
             local_machine = _strip_html_comments(_LOCAL_MACHINE_INSTRUCTIONS).strip()
@@ -169,6 +168,7 @@ def create_server(
 
     logger.debug("Creating MCP server")
 
+    notes = _description_notes(config, full_plan, withheld_tools)
     for mod_name, module, mod_config, allowed_tools in plan:
         module_info = module.MODULE_INFO
         logger.debug(
@@ -188,6 +188,7 @@ def create_server(
             display_name=config.display_name,
             allowed_local_paths=config.allowed_local_paths,
             nas_host=config.connection.host if config.connection else None,
+            description_notes=notes,
         )
         module.register(ctx)
 

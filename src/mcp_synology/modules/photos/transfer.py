@@ -14,9 +14,16 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from mcp_synology.core.display import plain_quoted, shown, shown_local
-from mcp_synology.core.errors import DsmHttpError, DsmReplyError, ErrorCode, SynologyError
+from mcp_synology.core.errors import (
+    DsmHttpError,
+    DsmReplyError,
+    ErrorCode,
+    LocalFileChangedError,
+    SynologyError,
+    names_its_code,
+)
 from mcp_synology.core.formatting import (
-    DOWNLOADED_CONTENTS_ARE_DATA,
+    SAVED_FILE_NOTES,
     error_response,
     format_size,
     synology_error_response,
@@ -269,7 +276,7 @@ async def download_photos(
         f"({what}, {space_label(sp)}{there})"
     )
     # Only a call that wrote or kept a file has one for a client to open (#640).
-    tail = [DOWNLOADED_CONTENTS_ARE_DATA] if done or kept else []
+    tail = [SAVED_FILE_NOTES] if done or kept else []
     return "\n".join([head, *lines, *tail])
 
 
@@ -417,7 +424,7 @@ async def _download_one(
             False,
         )
     except SynologyError as e:
-        code = f" (DSM error {e.code})" if e.code else ""
+        code = f" (DSM error {e.code})" if e.code and not names_its_code(e) else ""
         return f"not downloaded: {e}{code}", e.retryable
     except OSError as e:
         if e.errno == errno.ENOSPC:
@@ -661,8 +668,9 @@ async def upload_photos(
             rows += [(rest.name, "not tried", "") for rest in files[n + 1 :]]
             break
         except SynologyError as e:
-            code = f" ({e.code})" if e.code else ""
-            note = f"{e}{code}"
+            code = f" ({e.code})" if e.code and not names_its_code(e) else ""
+            advice = f" {e.suggestion}" if isinstance(e, LocalFileChangedError) else ""
+            note = f"{e}{code}{advice}"
             if e.code == 117 and personal_root and unanswered:
                 # Only the file whose 117 came before that call: a later file's 117, sent
                 # after it, says the folder still isn't there.

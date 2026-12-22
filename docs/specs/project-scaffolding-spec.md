@@ -170,7 +170,7 @@ classifiers = [
     "Topic :: System :: Systems Administration",
 ]
 dependencies = [
-    "mcp>=2.3,<3",            # Official MCP Python SDK 2.x (MCPServer)
+    "mcp>=2.4,<3",            # Official MCP Python SDK 2.x (MCPServer)
     "httpx>=0.28",             # Async HTTP client for DSM API calls
     "pyyaml>=6.0.1,!=6.0.4",   # YAML config parsing (a SafeLoader only)
     "keyring>=25.0",           # OS-native credential storage
@@ -234,7 +234,7 @@ addopts = "-m 'not integration'"
 
 ### Dependency Notes
 
-- **`mcp>=2.3,<3`**: The official Python MCP SDK. Floor is 2.3.0, the release the 2.x migration (#114) was tested against; 1.x (`mcp.server.fastmcp`) is no longer supported. Provides `mcp.server.mcpserver.MCPServer`, `Context`, type definitions, and stdio transport. 2.x brings its own HTTP client (`httpx2`) and `opentelemetry-api` (a no-op unless an OpenTelemetry SDK is configured); the DSM client keeps using `httpx`. We do NOT use the standalone `fastmcp` package by PrefectHQ.
+- **`mcp>=2.4,<3`**: The official Python MCP SDK. Floor is 2.4.0, whose rule for which text arguments it reads as JSON the server follows (`server/arguments.py` `_takes_text`, #994; 2.3.0 parsed more); the 2.x migration (#114) was tested against 2.3.0. That rule is the SDK's private `func_metadata._takes_text`: when a new mcp release lands, run `uv run pytest --no-cov tests/core/test_server.py -k TextTheSdkWouldParse` against it (the newest-dependencies job runs it weekly); a failure means the SDK now parses more or less than the server expects, and an ImportError means it renamed the function; 1.x (`mcp.server.fastmcp`) is no longer supported. Provides `mcp.server.mcpserver.MCPServer`, `Context`, type definitions, and stdio transport. 2.x brings its own HTTP client (`httpx2`) and `opentelemetry-api` (a no-op unless an OpenTelemetry SDK is configured); the DSM client keeps using `httpx`. We do NOT use the standalone `fastmcp` package by PrefectHQ.
 - **`httpx>=0.28`**: Async HTTP client. Used by the DSM API client for all NAS communication. Cleaner API than `aiohttp`, better testing story via `respx`. Floor: below 0.28, a space in a query is `%20` rather than `+`, which `test_entry_cgi_keeps_httpx_encoding` pins.
 - **`keyring>=25.0`**: OS-native credential storage. Auto-detects macOS Keychain, Windows Credential Manager, or Linux Secret Service.
 - **`pydantic>=2.14.2`**: Config validation, module settings schemas, type coercion. Floor: `mcp` needs 2.12.0 or later, and 2.14.2 has the fixes for pydantic's advisories of 2026-10-29 that reach those versions (GHSA-3r8g-cqwr-jr29, GHSA-qpmf-fgh3-ff25, GHSA-955g-x97g-8mcp, GHSA-gj4f-r7mf-jjxh).
@@ -498,9 +498,9 @@ Tagging `v*` triggers `.github/workflows/publish.yml`. Its `gate` job runs first
 1. `build` — runs the unit test suite and builds sdist + wheel. `validate-server-json` runs beside it, and `publish-pypi` needs both.
 2. `publish-pypi` — uploads the built distributions to PyPI via Trusted Publishing (OIDC, no long-lived token).
 3. `publish-registry` — installs [`mcp-publisher`](https://github.com/modelcontextprotocol/registry), authenticates via GitHub OIDC (`id-token: write`), and publishes `server.json` to `registry.modelcontextprotocol.io`. Idempotent on re-run: the registry's "version already exists" error is caught and downgraded to a workflow warning.
-4. `github-release` — extracts the release notes for the tag from `CHANGELOG.md` (via `awk` on the `## <version>` heading) and either creates a new GitHub Release or updates the existing one (`gh release create` / `gh release edit`).
+4. `github-release`: writes the release notes for the tag from `CHANGELOG.md` with `scripts/release_notes.py` (the `## <version>` section without its `### Maintenance` list, then a link to the full CHANGELOG; #1005) and either creates a new GitHub Release or updates the existing one (`gh release create` / `gh release edit`).
 
-`server.json` is validated on every PR by the `validate-server-json` job in `ci.yml`, which runs `mcp-publisher validate` against the current schema. The `version-sync` job in the same workflow enforces that `server.json`'s version fields stay aligned with `[project].version` in `pyproject.toml` via `scripts/sync-server-json.py --check`.
+`server.json` is validated on every PR by the `validate-server-json` job in `ci.yml`, which runs `mcp-publisher validate` against the current schema. The `version-sync` job in the same workflow enforces that `server.json`'s version fields stay aligned with `[project].version` in `pyproject.toml` via `scripts/sync-server-json.py --check`, and that every package passes `serve` as its first `packageArguments` entry (#975).
 
 ### Future: Docker
 

@@ -124,8 +124,25 @@ class TestFolder:
         async with client:
             with pytest.raises(ToolError) as exc:
                 await photo_folder(client, action="set_cover", folder_id=10, item_id=99)
+        assert _error(exc)["suggestion"] == "Use an id from list_photos."
         assert _error(exc)["code"] == "not_found"
         assert not fake.of(FOLDER, "set_cover")
+
+    @respx.mock
+    async def test_set_cover_unknown_item_in_shared_space(self) -> None:
+        """Pre-QA r1 on #1022: list_photos looks in the personal space unless told."""
+        fake = FakePhotos().on(
+            "SYNO.FotoTeam.Browse.Folder", "get", 2, captured("folder-get-by-name")
+        )
+        fake.on("SYNO.FotoTeam.Browse.Item", "get", 2, {"list": []})
+        install(fake)
+        client = make_client()
+        async with client:
+            with pytest.raises(ToolError) as exc:
+                await photo_folder(
+                    client, action="set_cover", folder_id=10, item_id=99, space="shared"
+                )
+        assert _error(exc)["suggestion"] == "Use an id from list_photos space=shared."
 
     @respx.mock
     async def test_set_cover_list_id(self) -> None:
@@ -351,6 +368,23 @@ class TestEditPhoto:
             {"id": [15], "time": 1600000000},
             {"id": [15], "time": 1600000000},
         ]
+
+    @respx.mock
+    @pytest.mark.parametrize("value", ["2024-07-04-06:00", "2024-07-04Z", "20240704+0200"])
+    async def test_taken_time_refuses_a_date_with_a_zone(self, value: str) -> None:
+        """#997 pre-QA r3: `fromisoformat` reads the offset as a time of day, so
+        `2024-07-04-06:00` would be stored as 06:00. Refused before anything is sent."""
+        fake = FakePhotos().on(ITEM, "get", 2, _items(15))
+        install(fake)
+        client = make_client()
+        async with client:
+            with pytest.raises(ToolError) as exc:
+                await edit_photo(client, ids=[15], taken_time=value)
+        error = _error(exc)
+        assert error["param"] == "taken_time"
+        assert "is a date with a zone" in error["message"]
+        assert "(`YYYY-MM-DDTHH:MM`)" in error["message"]
+        assert fake.of(ITEM, "set") == []
 
     @respx.mock
     async def test_favorite_on_191(self) -> None:
@@ -790,6 +824,17 @@ class TestRequests:
             gone = await photo_request(client, action="delete", request="ZxOc9Ep8q")
         assert block.startswith("Photo request (no subject) → /mcp-spec-capture"), block
         assert gone.startswith("Deleted photo request (no subject) (ZxOc9Ep8q);"), gone
+
+    @respx.mock
+    async def test_an_update_with_nothing_to_change_says_what_to_pass(self) -> None:
+        install(FakePhotos().on(REQ, "list", 1, captured("request-list")))
+        async with make_client() as client:
+            with pytest.raises(ToolError) as exc:
+                await photo_request(client, action="update", request="ZxOc9Ep8q")
+        assert _error(exc)["message"] == (
+            "Photo request failed: nothing to change: pass subject, description, folder_path, "
+            "max_file_mib or expires."
+        )
 
     @respx.mock
     async def test_create(self) -> None:

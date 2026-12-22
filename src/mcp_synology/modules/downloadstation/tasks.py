@@ -13,8 +13,15 @@ from typing import TYPE_CHECKING, Any, NoReturn
 import httpx
 
 from mcp_synology.core.display import shown, shown_local
-from mcp_synology.core.errors import ApiNotFoundError, ErrorCode, SynologyError
+from mcp_synology.core.errors import (
+    CHECK_THE_NAS,
+    ApiNotFoundError,
+    ErrorCode,
+    SynologyError,
+    names_its_code,
+)
 from mcp_synology.core.formatting import (
+    NoSuggestion,
     error_response,
     format_key_value,
     format_size,
@@ -138,7 +145,7 @@ def _why_it_failed(e: Exception) -> str:
             logger.debug("Unexpected error in a task read or second pause", exc_info=e)
         return type(e).__name__
     text = redact_urls(repr(e))
-    return f"DSM error {e.code}: {text}" if e.code is not None else text
+    return f"DSM error {e.code}: {text}" if e.code is not None and not names_its_code(e) else text
 
 
 async def _read_tasks(
@@ -251,6 +258,7 @@ async def list_downloads(
             param="status_filter",
             value=status_filter,
             valid=sorted(_VALID_STATUS_FILTERS),
+            suggestion=NoSuggestion("valid lists the filters"),
         )
     if sort_by not in _VALID_SORTS:
         error_response(
@@ -260,6 +268,7 @@ async def list_downloads(
             param="sort_by",
             value=sort_by,
             valid=sorted(_VALID_SORTS),
+            suggestion=NoSuggestion("valid lists the sorts"),
         )
     # Checked here because the filtered/sorted path pages with a Python slice
     # (where -1 drops a row and a negative offset counts from the end) while
@@ -428,42 +437,72 @@ async def _count_tasks(client: DsmClient) -> int:
     return len(data.get("tasks", []))
 
 
+_INFO_ADDITIONAL = "detail,transfer,file,tracker,peer"
+
+
 async def get_download_info(
     client: DsmClient,
     *,
-    task_id: str,
+    task_ids: list[str],
 ) -> str:
-    """Get detailed information for a single download task.
+    """Get detailed information for one or more download tasks (#998: `task_ids`, as the other
+    task tools take).
 
-    Requests all ``additional`` groups in one round-trip and renders them as
-    distinct sections.
+    Requests all ``additional`` groups and renders each task as distinct sections. Each ID is
+    read with its own ``getinfo``: in a list, DSM gives every entry after the first its status
+    and error detail as numbers (#545), and one missing or other user's ID fails the whole call
+    (spec: non-manager semantics). With several IDs the missing ones are named after the tasks
+    found; a single ID keeps DSM's own error.
     """
-    refuse_bad_task_ids([task_id], operation="Get download info", param="task_id", writes=False)
+    refuse_bad_task_ids(task_ids, operation="Get download info", writes=False)
+    ids = list(dict.fromkeys(task_ids))
+    label = ", ".join(ids)
+    tasks: list[dict[str, Any]] = []
+    missing: list[str] = []
     try:
-        data = await client.request(
-            "SYNO.DownloadStation.Task",
-            "getinfo",
-            version=1,
-            params={
-                "id": task_id,
-                # DS Task API uses comma-separated additional groups, not the
-                # JSON-array format FileStation v2 uses.
-                "additional": "detail,transfer,file,tracker,peer",
-            },
-        )
+        for task_id in ids:
+            try:
+                data = await client.request(
+                    "SYNO.DownloadStation.Task",
+                    "getinfo",
+                    version=1,
+                    # DS Task API uses comma-separated additional groups, not the
+                    # JSON-array format FileStation v2 uses.
+                    params={"id": task_id, "additional": _INFO_ADDITIONAL},
+                )
+            except SynologyError as e:
+                if len(ids) == 1 or e.code not in _TASK_NOT_FOUND_CODES:
+                    raise
+                missing.append(task_id)
+                continue
+            entries = data.get("tasks", []) if isinstance(data, dict) else []
+            found = [t for t in entries if isinstance(t, dict)]
+            if found:
+                tasks += found
+            else:
+                missing.append(task_id)
     except SynologyError as e:
-        synology_error_response(f"Get download info ({task_id})", e)
+        synology_error_response(f"Get download info ({label})", e)
 
-    tasks: list[dict[str, Any]] = data.get("tasks", [])
     if not tasks:
         error_response(
             ErrorCode.NOT_FOUND,
-            f"Task {task_id!r} not found.",
+            f"Task {ids[0]!r} not found."
+            if len(ids) == 1
+            else f"None of the tasks were found: {label}.",
             retryable=False,
-            param="task_id",
-            value=task_id,
+            param="task_ids",
+            value=task_ids,
+            suggestion=_NOT_FOUND_SUGGESTION,
         )
-    task = tasks[0]
+    blocks = [_task_info(task) for task in tasks]
+    if missing:
+        blocks.append(f"{', '.join(missing)}: {_NOT_FOUND_RESULT}.")
+    return "\n\n".join(blocks)
+
+
+def _task_info(task: dict[str, Any]) -> str:
+    """One task's sections: the task, its detail and transfer, and a BT task's tables."""
     add = task.get("additional", {}) or {}
     transfer = add.get("transfer", {}) or {}
     size_total = int(task.get("size", 0))
@@ -588,7 +627,7 @@ def _create_failed(operation: str, e: SynologyError, destination: str | None) ->
             retryable=False,
             param="destination",
             value=destination,
-            suggestion=e.suggestion,
+            suggestion=e.suggestion or CHECK_THE_NAS,
             help_url=e.help_url,
         )
     synology_error_response(operation, e)
@@ -758,12 +797,14 @@ async def create_download(
             "Create download failed: must supply either `uri` or `torrent_file_path`.",
             retryable=False,
             valid=["uri", "torrent_file_path"],
+            suggestion=NoSuggestion("the message says what to pass"),
         )
     if uri is not None and torrent_file_path is not None:
         error_response(
             ErrorCode.INVALID_PARAMETER,
             "Create download failed: supply exactly one of `uri` or `torrent_file_path`, not both.",
             retryable=False,
+            suggestion=NoSuggestion("the message says what to pass"),
         )
     if destination is not None:
         destination = normalize_destination(destination, operation="Create download")
@@ -776,6 +817,7 @@ async def create_download(
                 "sources (HTTP/FTP authentication), not to torrent files.",
                 retryable=False,
                 param="username" if username is not None else "password",
+                suggestion="Leave username and password out for a torrent file.",
             )
         raw = Path(torrent_file_path)
         if raw.suffix.lower() not in _TORRENT_SUFFIXES:
@@ -829,6 +871,7 @@ async def create_download(
                 retryable=False,
                 param="torrent_file_path",
                 value=torrent_file_path,
+                suggestion="Pass the path of a file on the computer this server runs on.",
             )
         destination, note = await _resolve_destination(client, destination)
         try:
@@ -845,6 +888,7 @@ async def create_download(
             "Create download failed: `uri` is empty.",
             retryable=False,
             param="uri",
+            suggestion="Pass a download link, or torrent_file_path for a local file.",
         )
     refuse_local_sources(uris, nas_host=nas_host, allow_local_addresses=allow_local_addresses)
 
@@ -1203,6 +1247,7 @@ async def edit_download(
             "(destination is the only currently-supported field).",
             retryable=False,
             valid=["destination"],
+            suggestion=NoSuggestion("the message names the field"),
         )
     destination = normalize_destination(destination, operation="Edit download")
 

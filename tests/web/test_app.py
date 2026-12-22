@@ -73,13 +73,29 @@ def test_the_whole_sign_in_ends_in_a_working_mcp_session(client: TestClient) -> 
     assert reply.status_code == 200
     assert reply.headers["content-type"].startswith("application/json")
     instructions = reply.json()["result"]["instructions"]
-    assert "HELD BACK OVER HTTP" in instructions
-    assert "delete_files" in instructions
+    held = instructions.split("PERMISSIONS:", 1)[1]
+    assert "Held back over HTTP: " in held
+    assert "delete_files" in held.split("Held back over HTTP: ", 1)[1]
     tools = _tools(client, token["access_token"])
     assert "list_files" in tools
     assert "create_folder" in tools  # the test config grants write
     for held in ("delete_files", "restore_from_recycle_bin", "upload_file", "download_file"):
         assert held not in tools
+
+
+def test_a_discovery_tool_names_the_held_back_tools_apart_from_permission(
+    client: TestClient,
+) -> None:
+    """#904's description rule over HTTP: the tools HTTP holds back aren't put down to
+    `permission: write`, which the test config already grants."""
+    token = sign_in(client)["access_token"]
+    reply = client.post("/mcp", json=LIST, headers=_bearer(token))
+    tools = {t["name"]: t for t in reply.json()["result"]["tools"]}
+    description = tools["list_shares"]["description"]
+    assert "Held back over HTTP: " in description
+    assert "delete_files" in description.split("Held back over HTTP: ", 1)[1]
+    assert "write-only here" not in description
+    assert "set `permission: write`" not in description
 
 
 def test_a_refreshed_token_works_and_the_old_one_does_not(client: TestClient) -> None:

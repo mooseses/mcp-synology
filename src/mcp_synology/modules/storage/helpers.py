@@ -109,6 +109,7 @@ async def call(
                 ErrorCode.NOT_SUPPORTED,
                 f"{operation} failed: this NAS doesn't support it (DSM error 121).",
                 retryable=False,
+                suggestion="Trying again won't help. Storage Manager shows what this NAS has.",
             )
         synology_error_response(operation, e)
 
@@ -306,6 +307,22 @@ def status_text(obj: dict[str, Any]) -> str:
         else None
     )
     return f"{status}, {detail}" if detail and detail != status else status
+
+
+# A pool's or volume's `scrubbingStatus` (#992). Seen: `ready` (vdsm), `schedule_done` (the real
+# NAS) and `schedule_paused` (the real NAS's pool, a scheduled scrub paused in Storage Manager,
+# 2026-12-18; its volume's was empty). Any other value is shown with its underscores as spaces.
+_SCRUB_STATES = {
+    "ready": "ready",
+    "schedule_done": "done (a scheduled run)",
+    "schedule_paused": "paused (a scheduled run)",
+}
+
+
+def scrub_state(value: object) -> str:
+    """A `scrubbingStatus` in words: 'schedule_paused' → 'paused (a scheduled run)'."""
+    text = str(value or "")
+    return _SCRUB_STATES.get(text, text.replace("_", " ") or "—")
 
 
 def raid_name(device_type: object) -> str:

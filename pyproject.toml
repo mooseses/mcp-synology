@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mcp-synology"
-version = "0.13.0"
+version = "0.14.0"
 description = "MCP server for Synology NAS — manage files on your NAS via Claude"
 dynamic = ["readme"]
 license = "Apache-2.0"
@@ -27,7 +27,7 @@ classifiers = [
     "Topic :: System :: Systems Administration",
 ]
 dependencies = [
-    "mcp>=2.3,<3",
+    "mcp>=2.4,<3",
     "httpx>=0.28",
     # 6.0.4 reverses which map wins in a `<<: [*a, *b]` merge, so a config loads other values
     # (yaml/pyyaml#953; mcp-synology #779). `!=`, not `<`: a fixed 6.0.5 is taken, and CI's newest-dependency
@@ -188,6 +188,13 @@ showcontent = true
 [[tool.towncrier.type]]
 directory = "fixed"
 name = "Fixed"
+showcontent = true
+
+# CI, tests, tooling and dependency updates, one line each; last, and left out of the GitHub
+# Release (#1005).
+[[tool.towncrier.type]]
+directory = "maintenance"
+name = "Maintenance"
 showcontent = true
 
 [tool.coverage.run]

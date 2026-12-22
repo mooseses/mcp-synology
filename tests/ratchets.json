@@ -54,11 +54,10 @@
     "src/mcp_synology/modules/photos/transfer.py::upload_photos": 35,
     "src/mcp_synology/modules/storage/overview.py::attention_items": 12,
     "src/mcp_synology/modules/storage/overview.py::disk_roles": 11,
-    "src/mcp_synology/modules/storage/overview.py::task_lines": 11,
     "src/mcp_synology/modules/storage/settings.py::get_storage_settings": 12,
     "src/mcp_synology/modules/storage/snapshots.py::list_snapshots": 13,
     "src/mcp_synology/modules/surveillance/export.py::_start_export": 13,
-    "src/mcp_synology/modules/surveillance/export.py::download_recording": 20,
+    "src/mcp_synology/modules/surveillance/export.py::download_recording": 18,
     "src/mcp_synology/modules/surveillance/logs.py::list_surveillance_logs": 42,
     "src/mcp_synology/modules/surveillance/ptz.py::_checks": 11,
     "src/mcp_synology/modules/surveillance/ptz.py::move_camera": 13,
@@ -70,9 +69,11 @@
     "src/mcp_synology/server/protocol.py::_SynologyServer._call_tool": 12
   },
   "lines": {
-    "src/mcp_synology/core/auth.py": 1099,
-    "src/mcp_synology/modules/downloadstation/tasks.py": 1305,
-    "src/mcp_synology/modules/photos/helpers.py": 1015,
-    "src/mcp_synology/modules/surveillance/helpers.py": 1016
-  }
+    "src/mcp_synology/core/auth.py": 1102,
+    "src/mcp_synology/modules/downloadstation/tasks.py": 1350,
+    "src/mcp_synology/modules/photos/helpers.py": 1027,
+    "src/mcp_synology/modules/surveillance/export.py": 1001,
+    "src/mcp_synology/modules/surveillance/helpers.py": 1071
+  },
+  "no_suggestion": 19
 }

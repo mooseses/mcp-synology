@@ -88,6 +88,7 @@ class TestBasics:
         assert parse_expires("Op", "2030-03-17 23:59:59+0530") == 1900002599
         for bad, problem in (
             ("2030-03-17T23:59:59", "has no offset"),
+            ("2030-03-17-06:00", "is a date with a zone"),  # not 06:00 (#997)
             ("20300317", "has no offset"),  # a basic-format date is a naive date-time
             ("soon", "isn't a date or date-time"),
             ("2030", "isn't a date or date-time"),
@@ -100,7 +101,14 @@ class TestBasics:
                 parse_expires("Op", bad)
             err = _error(exc)
             assert err["param"] == "expires" and problem in err["message"], err
-            assert "2026-10-25T23:59:59-04:00" in err["message"]
+            assert "their own zone, not UTC" in err["message"]
+        # No example time: any one would be wrong for some caller (QA round 1 on #999).
+        with pytest.raises(ToolError) as exc:
+            parse_expires("Op", "2030-03-17-06:00")
+        assert (
+            "give a date-time with the user's UTC offset instead. A user's"
+            in _error(exc)["message"]
+        )
 
     def test_page_footer(self) -> None:
         assert (
@@ -588,6 +596,14 @@ class TestPlaceNode:
                 await Photos(client, "personal", "Op").place_node(999, param="condition")
         assert _error(exc)["code"] == "not_found"
 
+    def test_an_unknown_code_is_shown_once(self) -> None:
+        """#991, in the reasons a partial reply gives."""
+        from mcp_synology.core.errors import error_from_code
+        from mcp_synology.modules.photos.helpers import why_failed
+
+        why = why_failed(error_from_code(1055, "SYNO.Foto.X"))
+        assert why == "DSM answered with an unknown error (code 1055)"
+
     @respx.mock
     async def test_place_missing_from_the_filter_tree(self) -> None:
         from mcp_synology.modules.photos.helpers import Photos
@@ -602,6 +618,7 @@ class TestPlaceNode:
                 await Photos(client, "personal", "Op").place_node(1, param="condition")
         assert _error(exc)["code"] == "invalid_parameter"
         assert "can't be used in a smart album condition" in str(_error(exc)["message"])
+        assert "type=place" in str(_error(exc)["suggestion"])
         assert 'place 1 "No (where)" can' in str(_error(exc)["message"])  # quoted (#700)
 
     def test_missing_note_empty(self) -> None:
@@ -728,9 +745,7 @@ class TestNamesPassedBackInQuotes:
 
     def test_hint_and_note(self) -> None:
         assert with_quotes_hint("Try X.", '"a"') == f"Try X. {QUOTES_HINT}"
-        assert with_quotes_hint(None, '"a"') == QUOTES_HINT
         assert with_quotes_hint("Try X.", "a") == "Try X."
-        assert with_quotes_hint(None, "a") is None
 
 
 class TestFolderPassedBackInQuotes:

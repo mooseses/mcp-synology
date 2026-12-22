@@ -14,7 +14,8 @@ from mcp_synology.modules.runtime import module_local_roots
 from mcp_synology.server.registry import _MODULE_REGISTRY, _writes_registered
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
+    from types import ModuleType
 
     from pydantic import BaseModel
 
@@ -81,38 +82,91 @@ def _module_sections(plan: _ModulePlan) -> list[str]:
     return [s for s in sections if s]
 
 
+def _withheld_line(mod_name: str, module: ModuleType, permission: str, allowed: set[str]) -> str:
+    """The module's tools this connection doesn't serve, and how to turn them on, or ''."""
+    withheld = [t.name for t in module.MODULE_INFO.tools if t.name not in allowed]
+    if not withheld:
+        return ""
+    return (
+        f"{mod_name} is {permission}-only here. Withheld: {', '.join(withheld)}. To enable "
+        f"them, the user sets `permission: write` for {mod_name} in the mcp-synology config."
+    )
+
+
 # Tools a running HTTP server leaves out (HTTP_WITHHELD_TOOLS), whatever the config allows.
-_HTTP_WITHHELD_NOTICE = (
-    "\n\nHELD BACK OVER HTTP:\n"
-    "This connection is served over HTTP, which holds back these tools: {tools}. They exist; "
-    "if the user asks for one, say so, and that the NAS owner turns it on in the server's "
-    "HTTP_WITHHELD_TOOLS setting. Don't say the server can't do it."
+# `permission: write` doesn't bring them back, so they get a line of their own.
+def _http_withheld_line(held: Iterable[str]) -> str:
+    """The tools the HTTP transport holds back, and how to turn them on, or ''."""
+    tools = sorted(held)
+    if not tools:
+        return ""
+    return (
+        f"Held back over HTTP: {', '.join(tools)}. To enable them, the NAS owner takes them out "
+        "of the server's HTTP_WITHHELD_TOOLS setting; `permission: write` doesn't bring them back."
+    )
+
+
+# The rules a model needs before its first call on a connection, which the server instructions'
+# SERVER IDENTITY and PERMISSIONS give. Claude Desktop's chat never delivers a local server's
+# instructions, and Claude Code cuts them, and each tool description, after 4,096 characters;
+# both deliver tool descriptions within that (#904, measured with mcp-instructions-canary), so
+# each module's discovery tools carry them too. Only those tools do: a request whose first call
+# is another tool gets the rules only from the instructions.
+_CONNECTION_RULE = (
+    "This is the '{name}' NAS connection: when the user names one, use these tools only if it's "
+    "this one. When a request names none, follow whatever the user has set or said that makes "
+    "one connection the default, or that names which to use for it; otherwise use this one only "
+    "if it's the only NAS connection, and ask which if there are several. If a call fails, ask "
+    "the user: don't retry it on another connection."
 )
+_WITHHELD_RULE = "If the user asks for a withheld tool, say it exists and how to enable it."
 
 
-def _http_withheld_notice(plan: _ModulePlan, withheld: frozenset[str]) -> str:
-    """The HTTP transport's own line for the tools it holds back that the permissions would
-    register (``plan`` is before they were taken out); empty when there are none."""
-    held = sorted(name for *_, allowed in plan for name in allowed & withheld)
-    return _HTTP_WITHHELD_NOTICE.format(tools=", ".join(held)) if held else ""
+def _description_notes(
+    config: AppConfig, plan: _ModulePlan, http_withheld: frozenset[str] = frozenset()
+) -> dict[str, str]:
+    """What each enabled module's discovery tools add to their descriptions (#904).
+
+    ``plan`` is before the HTTP transport's ``http_withheld`` tools were taken out, so the
+    permission line names only what `permission: write` brings back, and the HTTP line the rest.
+    """
+    notes: dict[str, str] = {}
+    for mod_name, module, mod_config, allowed in plan:
+        rule = _CONNECTION_RULE.format(name=config.display_name)
+        withheld = [
+            line
+            for line in (
+                _withheld_line(mod_name, module, mod_config.permission, allowed),
+                _http_withheld_line(allowed & http_withheld),
+            )
+            if line
+        ]
+        if withheld:
+            rule += f" {' '.join(withheld)} {_WITHHELD_RULE}"
+        for tool in module.MODULE_INFO.discovery_tools:
+            if tool in allowed - http_withheld:
+                notes[tool] = rule
+    return notes
 
 
-def _withheld_tools_notice(config: AppConfig, plan: _ModulePlan) -> str:
+def _withheld_tools_notice(
+    config: AppConfig, plan: _ModulePlan, http_withheld: frozenset[str] = frozenset()
+) -> str:
     """Say which tools this connection doesn't register, and how to enable them.
 
     A read-only connection hides its WRITE tools, so a model (or a directory's
     scorer) couldn't tell they exist and might say the server can't move or
-    delete files. Registration itself is unchanged.
+    delete files. Registration itself is unchanged. ``plan`` is before the HTTP
+    transport's ``http_withheld`` tools were taken out: those get a line of their own.
     """
     lines: list[str] = []
     for mod_name, module, mod_config, allowed in plan:
-        withheld = [t.name for t in module.MODULE_INFO.tools if t.name not in allowed]
-        if withheld:
-            lines.append(
-                f"- {mod_name} is {mod_config.permission}-only here. Withheld: "
-                f"{', '.join(withheld)}. To enable them, the user sets "
-                f"`permission: write` for {mod_name} in the mcp-synology config."
-            )
+        if withheld := _withheld_line(mod_name, module, mod_config.permission, allowed):
+            lines.append(f"- {withheld}")
+    if held := _http_withheld_line(
+        name for *_, allowed in plan for name in allowed & http_withheld
+    ):
+        lines.append(f"- {held}")
     enabled = {name for name, _, _, _ in plan}
     for mod_name in sorted(set(_MODULE_REGISTRY) - enabled):
         info = _MODULE_REGISTRY[mod_name].MODULE_INFO

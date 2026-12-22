@@ -24,7 +24,7 @@ Changelog entries and releases are in `docs/releasing.md`. A new rule for one fo
 
 mcp-synology is an MCP server for Synology NAS devices. It exposes Synology DSM API functionality as MCP tools that Claude can use. Modular, secure (2FA-ready), permission-tiered. Python 3.11+, async throughout, Apache 2.0 licensed.
 
-**Current status:** v0.13.x — System monitoring (2 tools) + File Station (15 tools) + Synology Photos (19 tools) + Download Station (12 tools) + Storage (11 READ tools, administrator only) + Surveillance Station (9 READ + 1 WRITE tools), CLI, integration and vdsm tests. Every module loads only when it's listed under `modules:`; `setup` writes File Station only.
+**Current status:** v0.14.x — System monitoring (2 tools) + File Station (15 tools) + Synology Photos (19 tools) + Download Station (12 tools) + Storage (11 READ tools, administrator only) + Surveillance Station (9 READ + 1 WRITE tools), CLI, integration and vdsm tests. Every module loads only when it's listed under `modules:`; `setup` writes File Station only.
 
 ## Architecture
 
@@ -141,7 +141,7 @@ A class of bug is fixed once, in one place, with a guard test that keeps it fixe
 Adding a tool, a module or a DSM error code: `src/mcp_synology/modules/CLAUDE.md`.
 
 ### Adding a CHANGELOG entry on every PR
-Every PR adds its entry as a fragment of its own, `changelog.d/<PR number>.<added|changed|fixed>.md`, never in `CHANGELOG.md` (#731), and never put off until the release. It holds one entry as it would read in the notes: `- **Title** (#PR): … — closes #N`. `changelog.d/README.md` has the format; `docs/releasing.md` says what CI checks and which PRs take the `no changelog` label instead.
+Every PR adds its entry as a fragment of its own, `changelog.d/<PR number>.<added|changed|fixed|maintenance>.md`, never in `CHANGELOG.md` (#731), and never put off until the release. It holds one entry as it would read in the notes: `- **Title** (#PR): … — closes #N`. `changelog.d/README.md` has the format; `docs/releasing.md` says what CI checks and which PRs take the `no changelog` label instead.
 
 ### Bumping the version for a release
 Follow `docs/releasing.md` step by step, backports too. `pyproject.toml` is the version's only source: never edit `server.json`'s version fields by hand.

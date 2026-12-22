@@ -125,8 +125,11 @@ a non-admin service account got it for `list_files /home`, where `list_shares` s
 Common causes:
 
 - The DSM user is not in the `administrators` group, and the operation requires
-  admin (e.g., `get_resource_usage`). `get_system_info` never refuses a non-admin: it
-  shows the fields every account gets and says which need an administrator.
+  admin (e.g., `get_resource_usage`). `get_system_info` shows the fields every account
+  gets and says which need an administrator; it fails with `permission_denied` only on
+  a NAS with no `SYNO.DSM.Info` whose `SYNO.Core.System` refuses the account (DSM
+  error 105, or 1006, its answer to a non-admin), or when `SYNO.DSM.Info` itself
+  answers 105 (#974).
 - The shared folder ACL excludes this user.
 - The user has read-only access to a folder being written to.
 - The user is restricted to certain shares and the request targets a different one.
@@ -514,10 +517,9 @@ Fix:
 
 ## filesystem_error
 
-**A local OSError occurred reading or writing a file (uploads and downloads only).**
+**A local file couldn't be read or written, or its size changed during its upload.**
 
-This is *not* a DSM error — it's the local operating system telling
-mcp-synology that the file operation failed.
+This is *not* a DSM error: the problem is on the machine running mcp-synology.
 
 Common causes:
 
@@ -526,16 +528,22 @@ Common causes:
 - The destination folder does not exist.
 - The local disk is read-only or the inode is locked.
 - The path contains characters the local filesystem rejects.
+- The local file grew or shrank while it was being uploaded ("the local file
+  didn't match the size it had when the upload started"), or, rarely, its folder
+  reports sizes wrongly. The upload was stopped before its end, and this one is
+  retryable.
 
 Fix:
 
-1. Check local permissions: `ls -la <path>`. The relevant user is whoever
+1. For a file that didn't match its size: wait until nothing is writing to it (a copy or
+   a save has finished, say), or upload a copy of it.
+2. Check local permissions: `ls -la <path>`. The relevant user is whoever
    launched the mcp-synology process — for Claude Desktop, that is the user
    running Claude Desktop, which is **not** necessarily root or a privileged user.
-2. For downloads: ensure the destination folder exists and is writable. Use
+3. For downloads: ensure the destination folder exists and is writable. Use
    absolute paths.
-3. The error message includes the OSError details (ENOENT, EACCES, EROFS,
-   etc.) — read those for the precise cause before guessing.
+4. When the message includes the operating system's reason (permission denied, no
+   such file, read-only file system), read it for the precise cause before guessing.
 
 ---
 
@@ -658,6 +666,15 @@ Common causes:
   connection but didn't answer within …" (#254). Retry shortly; if it's often
   this slow, raise `connection.timeout`. `mcp-synology check` says the same
   ("… accepted the connection but didn't answer in time").
+- The OS keyring didn't answer in time while the server logged in again after DSM
+  ended the session (#973): "… wasn't done: DSM had ended the session, and the OS
+  keyring didn't answer within N s while logging in again; it may be locked, or
+  waiting for an unlock prompt." The request wasn't done, so it's safe to retry
+  once the keyring is unlocked, or with the credentials set in `SYNOLOGY_USERNAME`
+  and `SYNOLOGY_PASSWORD`. A copy, move, delete or restore that met it while
+  checking on its task is handed off, as for a status request with no answer.
+  Some tools still word this as DSM or the NAS not
+  answering, naming `KeyringTimeout`, or say a write may have applied (#983).
 - No connection was free in time for the API list or the login: "No
   connection to the NAS at … was free within N s (PoolTimeout…), so the
   request wasn't sent." Nothing reached the NAS, so it's safe to retry, and a
@@ -672,8 +689,9 @@ Common causes:
   SYNO.FileStation.List/list_share in time" (an `unavailable` error, "The
   connection to DSM failed during …", if the connection dropped).
 - A file transfer stalled (#784): `upload_file` and `download_file` use
-  `connection.timeout` only to connect (#874). Each later wait (sending, receiving,
-  DSM's answer, and a proxy's answer to its CONNECT, #928) is bounded by File Station's `upload_timeout` or `download_timeout`
+  `connection.timeout` only to connect (#874), a proxy's answer to its CONNECT included (#928).
+  Each later wait (sending, receiving, DSM's answer) is bounded by File Station's
+  `upload_timeout` or `download_timeout`
   (300 s by default; the message gives the value in force), not the whole
   transfer. After an upload that timed out or dropped, check the destination
   folder before retrying: part of the file may be there. When no connection was
@@ -695,7 +713,9 @@ Common causes:
   more try is reasonable, and if that fails too the recording may be damaged. An empty
   file is reported the same way. Another such failure, of the same camera and a stretch overlapping one that
   failed recently (in the last 10 minutes of the server's running time), isn't retryable:
-  the recording is likely damaged, and another export of it won't help. Not
+  the recording is likely damaged, and another export of it won't help. Nor is any other
+  failure of the same camera and an overlapping stretch within 10 minutes of a reply that
+  offered one more try (#902): one more now will likely fail the same way. Not
   retryable: the 45 s limit (ask for a shorter stretch), an HTTP 4xx (a proxy's refusal),
   a 105, a re-login whose error needs a fix first, a `.zip` name already taken or a file
   that appeared while saving, a fetch reply the client marks not retryable, and a local
@@ -832,7 +852,7 @@ HTTP error status, or the answer wasn't a DSM reply at all.**
 `download_recording` also reports an export Surveillance Station says failed on the NAS
 as `unavailable`: retryable the first time, not after another failure (or an empty file)
 of the same camera and an overlapping stretch in the last 10 minutes of the server's
-running time (see
+running time, nor after any failure there that offered one more try (see
 [`timeout`](#timeout) for its other failures).
 
 The connection case (the message starts "Can't reach the NAS at …") means no

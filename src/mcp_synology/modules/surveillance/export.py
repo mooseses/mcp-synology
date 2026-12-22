@@ -33,12 +33,14 @@ from mcp_synology.core.errors import (
     SynologyError,
 )
 from mcp_synology.core.formatting import (
-    DOWNLOADED_CONTENTS_ARE_DATA,
+    SAVED_FILE_NOTES,
+    NoSuggestion,
     error_response,
     format_size,
     synology_error_response,
 )
 from mcp_synology.core.transport_errors import SHORT_REQUEST_414, failure
+from mcp_synology.modules.params import NO_ZONE_MEANS_UTC
 from mcp_synology.modules.surveillance import cutoff
 from mcp_synology.modules.surveillance.cameras import local_folder, local_name, refuse_existing
 from mcp_synology.modules.surveillance.cutoff import (
@@ -92,6 +94,8 @@ POLL_INTERVAL = 2.0
 # memory, per server process.
 NAS_FAILED_MEMORY = 600.0
 _nas_failed: dict[tuple[int, int, int], float] = {}
+# Replies that offered one more try, by camera and stretch, with when (#902, `_retried`).
+_retry_offered: dict[tuple[int, int, int], float] = {}
 # Each read while the file streams, and connecting unless connection.timeout is shorter, as
 # get_camera_image's image: nothing bounds the whole transfer.
 FETCH_TIMEOUT = 30.0
@@ -149,7 +153,7 @@ def _refuse(message: str, *, param: str | None = None, suggestion: str | None = 
         f"{OP} failed: {message}",
         retryable=False,
         param=param,
-        suggestion=suggestion,
+        suggestion=suggestion or NoSuggestion("the message says what to pass"),
     )
 
 
@@ -177,6 +181,10 @@ def _after_export(
         if suggestion is None
         else _no_retry_signal(suggestion) or "Check what's in front of the NAS."
     )
+    if _offers_retry(suggestion) and _retried(job):
+        # The offer, "if that fails too" and "if it keeps happening" (it has) go (pre-QA r1, r2).
+        rest = _KEEPS.sub("Now ", _OFFER_SENTENCES.sub("", suggestion)).strip()
+        suggestion = f"{_REPEAT} " + (rest or _CHECK_THE_NAS)
     error_response(
         code,
         f"{OP} failed: {cause}. Nothing was saved of {job}.{clears}",
@@ -185,9 +193,50 @@ def _after_export(
     )
 
 
+def _lost(what: str, e: httpx.TransportError) -> str:
+    """No answer, or a ``RemoteProtocolError``: a dropped connection or a broken reply (#902)."""
+    name = type(e).__name__
+    if isinstance(e, httpx.RemoteProtocolError):
+        return f"{what} failed: the connection dropped or the reply wasn't valid HTTP ({name})"
+    return f"{what} got no answer ({name})"
+
+
+def _forget_saved(job: _Job) -> None:
+    """Saved: a remembered failure inside this stretch is forgotten. Not at 100% (pre-QA r3)."""
+    for memory in (_nas_failed, _retry_offered):
+        for key in _overlapping(job, memory):
+            if job.start <= key[1] and key[2] <= job.end:
+                del memory[key]
+                logger.debug(
+                    "Saved %s: %s to %s no longer counts as failed", job, utc(key[1]), utc(key[2])
+                )
+
+
+def _retried(job: _Job) -> bool:
+    """Whether a reply offered one more try for an overlapping stretch of this camera within
+    ``NAS_FAILED_MEMORY`` (#902: the flag can't count tries); records this one if not."""
+    now = time.monotonic()
+    for key in [k for k, at in _retry_offered.items() if now - at >= NAS_FAILED_MEMORY]:
+        del _retry_offered[key]
+    if _overlapping(job, _retry_offered):
+        logger.debug("A repeat for %s: an overlapping export failed recently", job)
+        return True
+    _retry_offered[(job.cam_id, job.start, job.end)] = now
+    return False
+
+
 # "one more try is reasonable", but not "... once that's fixed": the flag and the advice
 # agree (0.13.0rc3 and rc4 live tests: false beside "one more try" read as a contradiction).
 _RETRY_OFFER = re.compile(r"one more try is reasonable(?! once that's fixed)")
+
+
+_OFFER_SENTENCES = re.compile(r"[^.]*(?:one more try is reasonable|If that fails too,)[^.]*\.\s*")
+_KEEPS = re.compile(r"If it keeps happening, (?:or [^,]*, )?")
+_REPEAT = (
+    "An export of this camera overlapping this stretch failed recently too, after a reply "
+    "that offered one more try: one more now will likely fail the same way."
+)
+_CHECK_THE_NAS = "Check the NAS (Surveillance Station, how busy it is) before asking again."
 
 
 def _offers_retry(suggestion: str) -> bool:
@@ -281,7 +330,7 @@ def _nas_failure_advice(job: _Job, first: str = "") -> str:
     now = time.monotonic()
     for key in [k for k, at in _nas_failed.items() if now - at >= NAS_FAILED_MEMORY]:
         del _nas_failed[key]
-    before = _overlapping(job)
+    before = _overlapping(job, _nas_failed)
     # Named in the reply so "before or after it" points at the damage (pre-QA r5): the
     # narrowest, the latest of those, so a longer stretch that failed later doesn't steer a
     # retry back inside a shorter one (pre-QA r6).
@@ -302,12 +351,12 @@ def _nas_failure_advice(job: _Job, first: str = "") -> str:
     )
 
 
-def _overlapping(job: _Job) -> list[tuple[int, int, int]]:
+def _overlapping(
+    job: _Job, memory: dict[tuple[int, int, int], float]
+) -> list[tuple[int, int, int]]:
     """The remembered failures of this camera whose stretch overlaps the job's."""
     return [
-        key
-        for key in _nas_failed
-        if key[0] == job.cam_id and key[1] < job.end and job.start < key[2]
+        key for key in memory if key[0] == job.cam_id and key[1] < job.end and job.start < key[2]
     ]
 
 
@@ -536,7 +585,7 @@ async def download_recording(
                 f"with camera_id, {' and '.join(missing)} {'is' if len(missing) == 1 else 'are'}"
                 " required.",
                 param=missing[0],
-                suggestion="Give the stretch's start and end (ISO 8601; no zone means UTC).",
+                suggestion=f"Give the stretch's start and end, ISO 8601. {NO_ZONE_MEANS_UTC}",
             )
         assert t_start is not None and t_end is not None
         _check_stretch(t_start, t_end, max_seconds, (t_start, t_start + max_seconds))
@@ -626,20 +675,13 @@ async def download_recording(
         note += "\nIt replaced the file that was there."
     # DEBUG, as get_camera_image's: INFO is for lifecycle events (CLAUDE.md, Logging).
     logger.debug("Saved %s to %s", job, dest)
-    # Saved: a remembered failure inside this stretch wasn't damage after all. Not at 100%:
-    # the fetch can still fail (pre-QA r3).
-    for key in _overlapping(job):
-        if job.start <= key[1] and key[2] <= job.end:
-            del _nas_failed[key]
-            logger.debug(
-                "Saved %s: %s to %s no longer counts as failed", job, utc(key[1]), utc(key[2])
-            )
+    _forget_saved(job)
     return "\n".join(
         [
             f"Saved camera {camera_label(cam)} from {utc(t_start)} to {utc(t_end)} "
             f"({duration(t_end - t_start)} asked for; the file holds what was recorded in "
             f"that stretch), as\n{shown_local_beside(dest, ' (')} ({format_size(written)})." + note,
-            DOWNLOADED_CONTENTS_ARE_DATA,
+            SAVED_FILE_NOTES,
         ]
     )
 
@@ -846,7 +888,7 @@ async def _progress(client: DsmClient, job: _Job) -> dict[str, Any]:
     except httpx.TransportError as e:
         _after_export(
             job,
-            f"a progress read got no answer ({type(e).__name__})",
+            _lost("a progress read", e),
             lost_code(e),
         )
 
@@ -922,7 +964,7 @@ async def _fetch(client: DsmClient, job: _Job, dest: Path, overwrite: bool) -> i
                 )
             _after_export(
                 job,
-                f"fetching the file got no answer ({type(e).__name__})",
+                _lost("fetching the file", e),
                 lost_code(e),
                 finished=True,
             )

@@ -19,8 +19,10 @@ from mcp_synology.core.formatting import (
     unescaped_length,
 )
 from mcp_synology.core.nas_paths import refuse_bad_name
+from mcp_synology.modules.params import DATE_WITH_ZONE_PROBLEM, date_with_zone
 from mcp_synology.modules.photos.helpers import (
     QUOTES_HINT,
+    USE_AN_ITEM,
     V7,
     Photos,
     ReadBackFailed,
@@ -128,7 +130,11 @@ async def photo_folder(
         found, _missing = await ph.items([int(item_id or 0)])
         if not found:
             not_found(
-                op, f"no item {item_id} in the {space_label(sp)}.", param="item_id", value=item_id
+                op,
+                f"no item {item_id} in the {space_label(sp)}.",
+                param="item_id",
+                value=item_id,
+                suggestion=f"{USE_AN_ITEM[:-1]}{' space=shared' if sp == 'shared' else ''}.",
             )
         await ph.call("Browse.Folder", "set_cover", {"id": fid, "id_item": [item_id]}, version=2)
         return f"Folder {fid}'s cover is now item {item_id}."
@@ -244,6 +250,15 @@ _ROTATE = {"left": "counter_clockwise", "right": "clockwise"}
 
 
 def _taken_time(op: str, value: str) -> int:
+    if date_with_zone(value):
+        # `2024-07-04-06:00` would be stored as 06:00, the offset read as a time (pre-QA r3).
+        invalid(
+            op,
+            f"taken_time {value!r} {DATE_WITH_ZONE_PROBLEM}: give a date-time "
+            "(`YYYY-MM-DDTHH:MM`).",
+            param="taken_time",
+            value=value,
+        )
     text = value.strip().replace("Z", "+00:00")
     try:
         when = datetime.datetime.fromisoformat(text)
@@ -680,7 +695,13 @@ async def photo_request(
             )
             return _request_block(made)
         if not fields:
-            invalid(op, "nothing to change.", param="action", value=action)
+            invalid(
+                op,
+                "nothing to change: pass subject, description, folder_path, max_file_mib or "
+                "expires.",
+                param="action",
+                value=action,
+            )
         await ph.call("PhotoRequest", "update", {"passphrase": request, **fields}, personal=True)
         listed = await read_back(ph.walk("PhotoRequest", personal=True))
         # The fallback shows this call's own text: escaped as DSM's would be (#604).
