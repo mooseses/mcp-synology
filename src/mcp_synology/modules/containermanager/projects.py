@@ -27,7 +27,7 @@ from mcp_synology.modules.containermanager.helpers import (
     resolve_project,
 )
 from mcp_synology.modules.containermanager.own_server import refuse_own_project
-from mcp_synology.modules.write_replies import read_back, unconfirmed
+from mcp_synology.modules.write_replies import NOT_SENT, read_back, unconfirmed
 
 if TYPE_CHECKING:
     from mcp_synology.core.client import DsmClient
@@ -37,8 +37,6 @@ if TYPE_CHECKING:
 # start gets at least MIN_WAIT, even after a slow stop.
 ACTION_WAIT = 45.0
 MIN_WAIT = 10.0
-# The request never reached DSM.
-_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
 
 PROJECT_ACTIONS = ("start", "stop", "restart", "build")
 
@@ -163,7 +161,7 @@ async def _run(
                 refuse_non_admin(operation)
             return method, e
         except httpx.TransportError as e:
-            if first and isinstance(e, _NOT_SENT):
+            if first and isinstance(e, NOT_SENT):
                 raise  # nothing was changed: the server's own "couldn't be reached"
             # DSM may have stopped it all the same: then the restart goes on.
             if not (action == "restart" and method == "stop"
