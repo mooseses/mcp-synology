@@ -5,7 +5,7 @@ This document describes how mcp-synology is deployed as a remote MCP connector: 
 ## 1. What the HTTP transport provides
 
 - `mcp-synology serve --transport http`, which serves streamable HTTP at `/mcp` (stateless, JSON replies) together with a liveness route at `/healthz`.
-- An OAuth 2.1 sign-in layer for a single owner, which comprises dynamic client registration restricted to the Claude callback addresses (and loopback addresses for local testing), PKCE, an owner passphrase stored only as an scrypt hash, tokens bound to the `/mcp` resource and kept on disk only as SHA-256 hashes, rotating refresh tokens with reuse detection, a lockout after repeated wrong passphrases, and an audit log.
+- An OAuth 2.1 sign-in layer for a single owner, which comprises dynamic client registration restricted to the Claude callback addresses, loopback addresses for local testing, and the addresses that the owner adds (section 7), PKCE, an owner passphrase stored only as an scrypt hash, tokens bound to the `/mcp` resource and kept on disk only as SHA-256 hashes, rotating refresh tokens with reuse detection (except for Google, see section 7), a lockout after repeated wrong passphrases, and an audit log.
 - A Host check that answers 421 to any request addressed to a name other than the public host or localhost.
 - `mcp-synology hash-password`, which produces the value of `OWNER_PASSWORD_HASH`.
 - Conservative defaults for remote use: `delete_files`, `restore_from_recycle_bin`, `upload_file` and `download_file`, Container Manager's `delete_container`, `delete_project` and `delete_image`, and Package Center's `install_package`, `uninstall_package`, `add_package_source` and `delete_package_source` are withheld over HTTP whatever the configuration permits, and the shipped `config.yaml` enables File Station alone, at the `read` level. The server instructions tell Claude which tools are withheld, therefore Claude reports such a tool as disabled by the owner rather than as unsupported.
@@ -70,7 +70,21 @@ curl -si -X POST https://synology-mcp.<tailnet>.ts.net/mcp | head -5
 2. Select **Connect**. The browser opens the sign-in page of the server, which names the requesting client and the access that the connection receives.
 3. Enter the owner passphrase and select **Allow**. Claude then lists the File Station tools that the configuration permits.
 
-## 7. Widening the access later
+## 7. Adding ChatGPT and Gemini
+
+Other clients are added through `OAUTH_EXTRA_REDIRECT_URIS` in `.env`, as a comma-separated list that names only the clients in use:
+
+| Client | Entry |
+|---|---|
+| ChatGPT | `https://chatgpt.com/connector/oauth/*` |
+| Gemini app | `https://oauth-redirect.googleusercontent.com/r/*,https://oauth-redirect.googleusercontent.com/a/*` |
+| Antigravity CLI | `https://antigravity.google/oauth-callback` |
+
+An https entry that ends in `/*` allows every callback below that path, since ChatGPT and Google append an identifier that is not known in advance. Refresh tokens rotate for every client except Google, whose account linking requires a token that never changes. Gemini CLI uses a loopback callback, which is already allowed.
+
+The server has a single scope, therefore every client receives all the tools that the instance serves. As such, a second instance with its own folder, DSM account, `config.yaml` and public name is recommended when these clients should receive less access than Claude.
+
+## 8. Widening the access later
 
 - **Write operations** (create folder, rename, copy, move) require `permission: write` in `config.yaml`, Read/Write permission for the DSM account on the folders concerned, and a restart with `sudo docker compose -p synology-mcp up -d`.
 - **Deleting and restoring** additionally require `HTTP_WITHHELD_TOOLS` in `.env`. The variable replaces the whole default list, therefore every tool that should remain withheld must be named, for example `HTTP_WITHHELD_TOOLS=upload_file,download_file,delete_container,delete_project,delete_image,install_package,uninstall_package,add_package_source,delete_package_source`; the value `none` withholds nothing. At startup, the server logs a warning that names each tool of the default list that is nevertheless served, which also reveals a list written before a later version extended the defaults.
