@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -55,6 +56,9 @@ class FileStationRuntime(ModuleRuntime["FileStationSettings"]):
         # `get_client`.
         ctx.manager.subscribe_on_reauth(self.recycle_status.clear)
         ctx.manager.subscribe_on_reauth(self.known_shares.clear)
+
+        # Held while read_file_content fetches a file, so one is in the temporary folder at a time.
+        self.reading_content = asyncio.Lock()
 
         # Handed-off tasks this server process knows about (#245), shared by the four
         # operations that hand off and file_task. A re-auth keeps them.

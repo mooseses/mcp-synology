@@ -262,6 +262,30 @@
     }
   },
   {
+    "name": "read_file_content",
+    "description": "Get one NAS file's contents in the reply, so you have the file itself: to read it, or to give it to the user. The reply's text gives its name, media type, size and SHA-256; the file follows as an embedded resource, its exact bytes in base64. For small files (up to 10 MiB unless the server is configured otherwise); a larger one is refused. A folder is refused too. download_file instead saves to the machine this server runs on, which may not be the user's.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The NAS file (`/home/Documents/report.pdf`), not a folder.",
+          "type": "string"
+        },
+        "max_bytes": {
+          "type": "integer",
+          "description": "Refuse a file larger than this many bytes. Default, and the most it can be: this server's limit (10 MiB unless configured otherwise)."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
+  },
+  {
     "name": "create_folder",
     "description": "Create one or more folders, each given as a full path starting with its shared folder (`/video/TV Shows/New Show`). By default (`force_parent=true`), missing folders above it are created too, and a folder that already exists is not an error. A new folder's name can't have whitespace at its ends, an invisible character where Unicode doesn't use one (a zero-width space, a soft hyphen), control or direction-changing characters, or be `#recycle` at a shared or home folder's top. copy_files, move_files and restore_from_recycle_bin need a `dest_folder` they're given to exist; upload_file creates its own by default.",
     "inputSchema": {

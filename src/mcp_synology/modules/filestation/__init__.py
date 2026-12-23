@@ -58,6 +58,8 @@ class FileStationSettings(ModuleSettings):
     dir_size_timeout: int | None = Field(default=None, ge=10, le=3600)
     upload_timeout: int | None = Field(default=None, ge=10, le=3600)
     download_timeout: int | None = Field(default=None, ge=10, le=3600)
+    # The largest file read_file_content sends in a reply, held in memory whole.
+    read_content_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1, le=50 * 1024 * 1024)
     default_download_dir: str | None = None
     default_upload_dir: str | None = None
     # Local folders upload_file/download_file may use (see local_paths.py). None means
@@ -121,7 +123,7 @@ MODULE_INFO = ModuleInfo(
         ApiRequirement(api_name="SYNO.Core.User.Home", min_version=1, optional=True),
     ],
     tools=[
-        # READ tools (7)
+        # READ tools (8)
         ToolInfo(
             name="list_shares",
             description=(
@@ -200,6 +202,18 @@ MODULE_INFO = ModuleInfo(
             ),
             permission_tier=PermissionTier.READ,
             annotations=_ANNO_LOCAL_WRITE,
+        ),
+        ToolInfo(
+            name="read_file_content",
+            description=(
+                "Get one NAS file's contents in the reply, so you have the file itself: to read "
+                "it, or to give it to the user. The reply's text gives its name, media type, size "
+                "and SHA-256; the file follows as an embedded resource, its exact bytes in "
+                "base64. For small files (up to 10 MiB unless the server is configured "
+                "otherwise); a larger one is refused. A folder is refused too. download_file "
+                "instead saves to the machine this server runs on, which may not be the user's."
+            ),
+            permission_tier=PermissionTier.READ,
         ),
         # WRITE tools (8)
         ToolInfo(
@@ -364,6 +378,7 @@ def register(ctx: "RegisterContext") -> None:
     """Register File Station tools with the MCP server."""
     from mcp_synology.modules.filestation.runtime import FileStationRuntime
     from mcp_synology.modules.filestation.tools import (
+        content,
         listing,
         metadata,
         operations,
@@ -374,6 +389,6 @@ def register(ctx: "RegisterContext") -> None:
 
     rt = FileStationRuntime(ctx, ctx.settings_as(FileStationSettings))
     registrar = ToolRegistrar(ctx, MODULE_INFO)
-    for area in (listing, search, metadata, transfer, operations, tasks):
+    for area in (listing, search, metadata, transfer, content, operations, tasks):
         area.register(rt, registrar)
     registrar.serve()

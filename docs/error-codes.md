@@ -464,6 +464,9 @@ Common causes:
 - A restore that would put an item back inside a recycle bin while saying "Restored"
   (#515): with no `dest_folder`, an item whose original folder is itself in a bin
   (`#recycle/#recycle/x`). Give a `dest_folder` outside the bin.
+- `read_file_content` was given a folder, a `max_bytes` below 1, or a file larger than
+  `max_bytes` or this server's limit (`read_content_max_bytes`, 10 MiB unless set). For a larger
+  file, use `download_file`, which saves it on the machine the server runs on.
 - `upload_file` or `download_file` was called without `dest_folder`, and no
   default is configured (`default_upload_dir` or `default_download_dir` in the
   `filestation` module settings). The error's `param` is `dest_folder`.

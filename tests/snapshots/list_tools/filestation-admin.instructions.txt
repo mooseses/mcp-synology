@@ -34,7 +34,8 @@ each escape stands for the one character it names.
 
 DOWNLOADING:
 When the user says "download" without specifying a local path, use the default
-download directory if configured, otherwise ask.
+download directory if configured, otherwise ask. That saves on the machine this server
+runs on: to read a file, or give it to the user in the chat, use read_file_content.
 
 RECYCLE BIN:
 A share's recycle bin is the #recycle folder at its top level; list_recycle_bin lists it.

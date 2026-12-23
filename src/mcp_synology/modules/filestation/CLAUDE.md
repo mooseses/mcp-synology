@@ -2,7 +2,7 @@
 
 The repository's `CLAUDE.md` has the rules for the whole project; this file has the rest for this folder.
 
-- `docs/specs/filestation-module-spec.md` — all 15 File Station tools with parameters, response shapes, error codes
+- `docs/specs/filestation-module-spec.md` — all 16 File Station tools with parameters, response shapes, error codes
 
 ## Class entry points
 

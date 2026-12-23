@@ -1129,6 +1129,7 @@ _DOMAIN = {
     "get_file_info": "metadata.get_file_info",
     "get_dir_size": "metadata.get_dir_size",
     "download_file": "transfer.download_file",
+    "read_file_content": "content.read_file_content",
     "create_folder": "operations.create_folder",
     "rename": "operations.rename",
     "copy_files": "operations.copy_files",

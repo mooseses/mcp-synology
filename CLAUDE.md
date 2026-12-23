@@ -26,14 +26,14 @@ Changelog entries and releases are in `docs/releasing.md`. A new rule for one fo
 
 mcp-synology is an MCP server for Synology NAS devices. It exposes Synology DSM API functionality as MCP tools that Claude can use. Modular, secure (2FA-ready), permission-tiered. Python 3.11+, async throughout, Apache 2.0 licensed.
 
-**Current status:** v0.14.x — System monitoring (2 tools) + File Station (15 tools) + Synology Photos (19 tools) + Download Station (12 tools) + Storage (11 READ tools, administrator only) + Surveillance Station (9 READ + 1 WRITE tools) + Container Manager (7 READ + 6 WRITE, administrator only) + Package Center (3 READ + 6 WRITE, administrator only), CLI, integration and vdsm tests. Every module loads only when it's listed under `modules:`; `setup` writes File Station only.
+**Current status:** v0.14.x — System monitoring (2 tools) + File Station (16 tools) + Synology Photos (19 tools) + Download Station (12 tools) + Storage (11 READ tools, administrator only) + Surveillance Station (9 READ + 1 WRITE tools) + Container Manager (7 READ + 6 WRITE, administrator only) + Package Center (3 READ + 6 WRITE, administrator only), CLI, integration and vdsm tests. Every module loads only when it's listed under `modules:`; `setup` writes File Station only.
 
 ## Architecture
 
 Layered design: core → modules → server/CLI.
 
 - **Core** (`src/mcp_synology/core/`): DSM API client (async httpx), auth manager (session lifecycle, 2FA, keyring), YAML+Pydantic config loader, shared response formatters, typed exception hierarchy
-- **Modules** (`src/mcp_synology/modules/`): feature-specific tool handlers: System (2 tools), File Station (15: 7 READ + 8 WRITE), Photos (19: 4 READ + 15 WRITE), Download Station (12: 5 READ + 7 WRITE), Storage (11 READ; administrator-only APIs), Surveillance Station (10: 9 READ + 1 WRITE), Container Manager (13: 7 READ + 6 WRITE), Package Center (9: 3 READ + 6 WRITE). Each declares `MODULE_INFO` with its API requirements and tool metadata. The README's coverage table and module sections are checked against `MODULE_INFO` and each `settings_schema` by `tests/test_readme.py`: update them in the same PR
+- **Modules** (`src/mcp_synology/modules/`): feature-specific tool handlers: System (2 tools), File Station (16: 8 READ + 8 WRITE), Photos (19: 4 READ + 15 WRITE), Download Station (12: 5 READ + 7 WRITE), Storage (11 READ; administrator-only APIs), Surveillance Station (10: 9 READ + 1 WRITE), Container Manager (13: 7 READ + 6 WRITE), Package Center (9: 3 READ + 6 WRITE). Each declares `MODULE_INFO` with its API requirements and tool metadata. The README's coverage table and module sections are checked against `MODULE_INFO` and each `settings_schema` by `tests/test_readme.py`: update them in the same PR
 - **Server** (`src/mcp_synology/server/`): `create_server`, the `MCPServer` subclass every tool call goes through, the module registry, config validation, the update check
 - **CLI** (`src/mcp_synology/cli/`): click-based package with `serve`, `setup`, `check` subcommands
 

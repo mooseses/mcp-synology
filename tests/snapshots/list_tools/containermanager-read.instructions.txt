@@ -32,7 +32,7 @@ PERMISSIONS:
 Some mcp-synology tools aren't available on this connection. If the user asks for one, say it exists but isn't enabled, and how to enable it; don't say the server can't do it.
 - containermanager is read-only here. Withheld: control_container, control_project, pull_image, delete_container, delete_project, delete_image. To enable them, the user sets `permission: write` for containermanager in the mcp-synology config.
 - The downloadstation module (12 tools) is not enabled. The user can add `downloadstation` under `modules:` in the mcp-synology config.
-- The filestation module (15 tools) is not enabled. The user can add `filestation` under `modules:` in the mcp-synology config.
+- The filestation module (16 tools) is not enabled. The user can add `filestation` under `modules:` in the mcp-synology config.
 - The packagecenter module (9 tools) is not enabled. The user can add `packagecenter` under `modules:` in the mcp-synology config (it needs a DSM administrator account).
 - The photos module (19 tools) is not enabled. The user can add `photos` under `modules:` in the mcp-synology config.
 - The storage module (11 tools) is not enabled. The user can add `storage` under `modules:` in the mcp-synology config (it needs a DSM administrator account).

@@ -74,6 +74,7 @@ mcp-synology/
 │               ├── metadata.py      # get_file_info, get_dir_size
 │               ├── operations/      # create_folder, rename, copy and move, delete, restore
 │               ├── transfer.py      # download_file, upload_file
+│               ├── content.py       # read_file_content
 │               ├── tasks/           # file_task, the records of handed-off tasks
 │               ├── batch.py         # run_batch: the tasks of a delete, copy, move or restore
 │               ├── paths.py         # resolve_paths: every path argument's checks
@@ -100,7 +101,7 @@ mcp-synology/
 ├── docs/
 │   └── specs/
 │       ├── architecture.md          # Layered architecture, auth, session lifecycle
-│       ├── filestation-module-spec.md  # File Station tool specs (15 tools)
+│       ├── filestation-module-spec.md  # File Station tool specs (16 tools)
 │       └── config-schema-spec.md    # YAML config structure, validation rules
 │
 ├── examples/

@@ -56,7 +56,7 @@ Each module covers one DSM package. A module loads only when it's listed under `
 | Module | Config key | READ tools | WRITE tools | DSM account | DSM versions |
 |---|---|---|---|---|---|
 | [System](#system) | `system` | 2 · Partial | — | Any; `get_resource_usage` and some details need an administrator | 7.1 – 7.4.1 |
-| [File Station](#file-station) | `filestation` | 7 · Most | 8 · Partial | Any | 7.1 – 7.4.1 |
+| [File Station](#file-station) | `filestation` | 8 · Most | 8 · Partial | Any | 7.1 – 7.4.1 |
 | [Synology Photos](#synology-photos) | `photos` | 4 · Most | 15 · Most | Any, with the Photos privilege | 7.1 – 7.4.1 (favorites and concepts: 7.2.2+) |
 | [Download Station](#download-station) | `downloadstation` | 5 · Most | 7 · Partial | Any, with the Download Station privilege (other accounts see only their own tasks) | 7.1 – 7.4.1 |
 | [Storage](#storage) | `storage` | 11 · Most | — | Admin only | 7.1 – 7.4.1 |
@@ -236,7 +236,7 @@ Spec: [`docs/specs/system-module-spec.md`](docs/specs/system-module-spec.md).
 
 Browse, search, transfer and manage the files in the NAS's shared folders.
 
-- **READ:** `list_shares`, `list_files`, `list_recycle_bin`, `search_files`, `get_file_info`, `get_dir_size`, `download_file`
+- **READ:** `list_shares`, `list_files`, `list_recycle_bin`, `search_files`, `get_file_info`, `get_dir_size`, `download_file`, `read_file_content`
 - **WRITE:** `create_folder`, `rename`, `copy_files`, `move_files`, `delete_files`, `restore_from_recycle_bin`, `upload_file`, `file_task`
 
 ```yaml
@@ -255,6 +255,7 @@ modules:
       upload_timeout: 300
       download_timeout: 300
       search_poll_interval: 1.0
+      read_content_max_bytes: 10485760  # 10 MiB
       # allowed_local_paths:      # default: your Downloads folder
       #   - ~/Downloads
       # default_download_dir: ~/Downloads
@@ -275,6 +276,7 @@ modules:
 | `upload_timeout` | `300` | 10–3600 s | How long `upload_file` waits on a stalled transfer: it bounds each wait (sending, DSM's answer), not the whole upload. Connecting has `connection.timeout`. |
 | `download_timeout` | `300` | 10–3600 s | How long `download_file` waits on a stalled transfer: it bounds each wait for data, not the whole download. Connecting has `connection.timeout`. |
 | `search_poll_interval` | `1.0` | 0.5–10.0 s | How often `search_files` checks on DSM's search while it runs. |
+| `read_content_max_bytes` | `10485760` | 1–52428800 bytes | The largest file `read_file_content` sends in a reply: 10 MiB unless set, 50 MiB at most. The server holds the file whole in memory and in its temporary folder while it does. |
 | `allowed_local_paths` | your Downloads folder | local folders | Local folders `upload_file` and `download_file` may use, including subfolders. See [Local paths](#local-paths). |
 | `default_download_dir` | none | a local folder | Where `download_file` saves when no `dest_folder` is given. It's always allowed, with its subfolders. A relative path is from the config file's folder, so `.` would allow that folder, config file included. |
 | `default_upload_dir` | none | a NAS folder | Where `upload_file` uploads when no `dest_folder` is given. |
@@ -290,6 +292,7 @@ modules:
 
 - **Long operations hand off.** For delete, copy, move and restore, the timeout is **how long a call waits before handing off**, not a limit on the operation. An operation that finishes within the wait returns its result as usual. One that's still running is left running on the NAS, and the reply gives a handle, such as `delete:FileStation_…`, to use with `file_task`: check its progress or final result, or stop it. `file_task` with no handle lists the operations still running. The wait is capped at 600 s whatever the setting, because an MCP client that gives up on a call cancels it, and a canceled call stops the operation.
 - **Client timeouts.** The MCP client has its own time limits. Claude Code aborts a tool call that sends no result and no progress notification for an idle window: 30 minutes by default for a stdio server like this one (5 minutes for HTTP servers). Raise it with the `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` environment variable (milliseconds; `0` turns the check off), or for this server only with a `timeout` field (milliseconds) in its MCP config entry, which also sets a hard limit per call. See [Claude Code's MCP docs](https://code.claude.com/docs/en/mcp). Delete, copy, move and restore send progress notifications while they wait, so they don't hit the idle limit. `get_dir_size` and `search_files` don't send progress, so one that runs longer than the idle window can be aborted by the client; raise the client's limit, or narrow the path.
+- **Files in the reply.** `read_file_content` sends a file's exact bytes to the client itself, as an embedded resource, whereas `download_file` saves on the machine the server runs on. So it is the one to use when the server is remote (over HTTP) or in a container. It sends one file at a time, up to `read_content_max_bytes`, and no folders. Whether the file then reaches you as a file depends on the client: the MCP client must support embedded resources, and may have a smaller limit of its own.
 - **Folder downloads.** `download_file` of a folder saves DSM's ZIP of it as `<folder>.zip` (or under `filename`, when given). A whole shared folder can't be downloaded this way (DSM doesn't send one), so it's refused.
 - **Shared folders, recycle bins and users' home folders aren't deleted, moved or renamed whole:** a shared folder (`/video`), a whole recycle bin (`/video/#recycle`) or a user's home folder (`/homes/<user>`). DSM would remove the shared folder itself, empty the bin for good (other users' items included) or break that user's home. Work with the items inside, or use DSM's Control Panel; `copy_files` of a shared folder is fine. Every tool also refuses a path with a `.`, `..` or empty part, or a NUL character. The [File Station spec](docs/specs/filestation-module-spec.md) has the details per tool and DSM version.
 - **Paths are taken exactly.** Whitespace inside a path is part of a name, as it is on DSM: `/video/report.pdf ` (with a trailing space) is a different file from `/video/report.pdf`, and a stray space gets "not found", never another item. A name the tools create (`rename`, `upload_file`, `create_folder`) can't start or end with whitespace or hold a control character (a tab inside is fine) or an invisible character that changes how it reads, and `#recycle` can't be created, copied or moved into a shared folder's or a user's home folder's top level, where it would be taken for the recycle bin.

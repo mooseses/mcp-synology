@@ -132,6 +132,7 @@ PATH_PARAMS: dict[str, dict[str, PathRole]] = {
     "get_file_info": {"paths": PathRole.READ},
     "get_dir_size": {"path": PathRole.READ},
     "download_file": {"path": PathRole.READ},
+    "read_file_content": {"path": PathRole.READ},
     "create_folder": {"paths": PathRole.NEW_FOLDER},
     "rename": {"path": PathRole.WRITE_TARGET},
     "copy_files": {"paths": PathRole.READ, "dest_folder": PathRole.DEST},

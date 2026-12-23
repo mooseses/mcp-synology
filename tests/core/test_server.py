@@ -1738,7 +1738,7 @@ class TestServedSchemas:
 
     async def test_client_sees_no_titles_or_null_unions(self) -> None:
         tools, _ = await _served(create_server(make_test_config(modules=ALL_MODULES)))
-        assert len(tools) == 68
+        assert len(tools) == 69
         for tool in tools:
             for node in _walk(tool.input_schema):
                 if isinstance(node, dict):
@@ -2299,7 +2299,9 @@ class TestInstructionComments:
 # (MOVING AND ORGANIZING FILES, which Claude Desktop's chat doesn't deliver).
 # +347: the PERMISSIONS section names the containermanager and packagecenter modules as not
 # enabled, with how to enable them.
-PAYLOAD_BUDGET_CHARS = 78_423
+# +927: read_file_content (its description, two parameters) and DOWNLOADING's line on when to use
+# it rather than download_file.
+PAYLOAD_BUDGET_CHARS = 79_350
 
 
 class TestPayloadBudget:

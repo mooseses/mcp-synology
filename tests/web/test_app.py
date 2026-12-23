@@ -81,6 +81,7 @@ def test_the_whole_sign_in_ends_in_a_working_mcp_session(client: TestClient) -> 
     assert "create_folder" in tools  # the test config grants write
     for held in ("delete_files", "restore_from_recycle_bin", "upload_file", "download_file"):
         assert held not in tools
+    assert "read_file_content" in tools  # how a remote client gets a file, download_file held
 
 
 def test_a_discovery_tool_names_the_held_back_tools_apart_from_permission(

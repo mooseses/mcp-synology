@@ -260,5 +260,29 @@
       "readOnlyHint": false,
       "destructiveHint": true
     }
+  },
+  {
+    "name": "read_file_content",
+    "description": "Get one NAS file's contents in the reply, so you have the file itself: to read it, or to give it to the user. The reply's text gives its name, media type, size and SHA-256; the file follows as an embedded resource, its exact bytes in base64. For small files (up to 10 MiB unless the server is configured otherwise); a larger one is refused. A folder is refused too. download_file instead saves to the machine this server runs on, which may not be the user's.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "The NAS file (`/home/Documents/report.pdf`), not a folder.",
+          "type": "string"
+        },
+        "max_bytes": {
+          "type": "integer",
+          "description": "Refuse a file larger than this many bytes. Default, and the most it can be: this server's limit (10 MiB unless configured otherwise)."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false
+    }
   }
 ]

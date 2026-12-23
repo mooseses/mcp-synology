@@ -157,6 +157,7 @@ PATH_CALLS: dict[str, dict[str, Any]] = {
     "search_files": {"folder_path": "/s/a", "pattern": "x"},
     "get_dir_size": {"path": "/s/a"},
     "download_file": {"path": "/s/a"},
+    "read_file_content": {"path": "/s/a"},
     "upload_file": {"dest_folder": "/s/d"},
 }
 NO_PATH = {"list_shares", "file_task"}

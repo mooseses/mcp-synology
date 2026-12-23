@@ -88,6 +88,7 @@ class TestFilestationModuleRegister:
             "get_file_info",
             "get_dir_size",
             "download_file",
+            "read_file_content",
         }
         server, _manager, ctx = _make_ctx(allowed=read_names)
         register(ctx)
@@ -617,6 +618,7 @@ LISTED_CASES = [
         {"path": "/Home/f", "dest_folder": "/tmp"},
         {"path": "/home/f"},
     ),
+    ("read_file_content", "content.read_file_content", {"path": "/Home/f"}, {"path": "/home/f"}),
     (
         "create_folder",
         "operations.create_folder",
@@ -664,6 +666,7 @@ SHARE_CASES = [
     ("get_file_info", "metadata.get_file_info", {"paths": ["/writable/ok", UNKNOWN]}),
     ("get_dir_size", "metadata.get_dir_size", {"path": UNKNOWN}),
     ("download_file", "transfer.download_file", {"path": UNKNOWN, "dest_folder": "/tmp"}),
+    ("read_file_content", "content.read_file_content", {"path": UNKNOWN}),
     ("create_folder", "operations.create_folder", {"paths": [UNKNOWN]}),
     ("rename", "operations.rename", {"path": UNKNOWN, "new_name": "n"}),
     ("copy_files", "operations.copy_files", {"paths": ["/writable/a"], "dest_folder": UNKNOWN}),
@@ -688,6 +691,7 @@ SHARE_PARAMS = {
     "get_file_info": "paths",
     "get_dir_size": "path",
     "download_file": "path",
+    "read_file_content": "path",
     "create_folder": "paths",
     "rename": "path",
     "copy_files": "dest_folder",
@@ -714,6 +718,7 @@ DOT_CASES = [
         {"path": "/writable/..", "dest_folder": "/tmp"},
         "path",
     ),
+    ("read_file_content", "content.read_file_content", {"path": "/writable/../x"}, "path"),
     ("create_folder", "operations.create_folder", {"paths": ["/writable/a/../b"]}, "paths"),
     ("rename", "operations.rename", {"path": "/writable/..", "new_name": "n"}, "path"),
     (
