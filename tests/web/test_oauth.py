@@ -129,6 +129,44 @@ async def test_loopback_can_be_turned_off_and_extra_callbacks_added(
     await provider.register_client(_info("https://other.example/cb"))
 
 
+CHATGPT = "https://chatgpt.com/connector/oauth/"
+GOOGLE = "https://oauth-redirect.googleusercontent.com/r/"
+
+
+@pytest.mark.parametrize("uri", [f"{CHATGPT}aB3_x-9", f"{GOOGLE}my-project", f"{CHATGPT}a/b"])
+async def test_an_entry_ending_in_a_star_accepts_callbacks_below_it(
+    tmp_path: Path, password_hash: str, uri: str
+) -> None:
+    provider = _provider(tmp_path, password_hash, extra_redirect_uris=[f"{CHATGPT}*", f"{GOOGLE}*"])
+    await provider.register_client(_info(uri))
+    assert await provider.get_client(_info(uri).client_id) is not None
+
+
+@pytest.mark.parametrize(
+    ("entry", "uri"),
+    [
+        (f"{CHATGPT}*", CHATGPT),
+        (f"{CHATGPT}*", f"{CHATGPT}*"),
+        (f"{CHATGPT}*", f"{CHATGPT}../../x"),
+        (f"{CHATGPT}*", f"{CHATGPT}%2e%2e/x"),
+        (f"{CHATGPT}*", f"{CHATGPT}a?next=https://evil.example"),
+        (f"{CHATGPT}*", f"{CHATGPT}a#b"),
+        (f"{CHATGPT}*", "https://chatgpt.com.evil.example/connector/oauth/a"),
+        (f"{CHATGPT}*", "http://chatgpt.com/connector/oauth/a"),
+        ("https://chatgpt.com/con*", "https://chatgpt.com/connector"),
+        ("https://*", "https://intranet/cb"),
+        ("https://*/cb/*", "https://evil.example/cb/a"),
+        ("http://a.example/*", "http://a.example/cb"),
+    ],
+)
+async def test_a_star_entry_opens_nothing_else(
+    tmp_path: Path, password_hash: str, entry: str, uri: str
+) -> None:
+    provider = _provider(tmp_path, password_hash, extra_redirect_uris=[entry])
+    with pytest.raises(RegistrationError, match="not allowed"):
+        await provider.register_client(_info(uri))
+
+
 async def test_only_code_and_refresh_grants_are_accepted(provider: OwnerOAuthProvider) -> None:
     with pytest.raises(RegistrationError, match="grant_types"):
         await provider.register_client(_info(CALLBACK, grants=("client_credentials",)))
@@ -253,6 +291,46 @@ async def test_a_rotated_refresh_token_that_comes_back_revokes_the_client(
     new = await provider.exchange_refresh_token(client, refresh, [])
     assert await provider.load_refresh_token(client, token.refresh_token) is None
     assert await provider.load_access_token(new.access_token) is None  # all revoked
+    assert "refresh_reuse_detected" in provider.audit_path.read_text()
+
+
+async def _refreshed_twice(provider: OwnerOAuthProvider, *callbacks: str) -> tuple[Any, list[Any]]:
+    """The client and its three tokens: from the sign-in and from two refreshes with the
+    newest refresh token."""
+    await provider.register_client(_info(*callbacks))
+    client = await provider.get_client(_info(*callbacks).client_id)
+    assert client is not None
+    tokens = [provider._issue(str(client.client_id), ["synology"])]
+    for _ in range(2):
+        refresh = await provider.load_refresh_token(client, tokens[-1].refresh_token or "")
+        assert refresh is not None
+        tokens.append(await provider.exchange_refresh_token(client, refresh, []))
+    return client, tokens
+
+
+async def test_googles_refresh_token_stays_the_same(tmp_path: Path, password_hash: str) -> None:
+    """Google's account linking stores one refresh token and doesn't take a new one."""
+    provider = _provider(tmp_path, password_hash, extra_redirect_uris=[f"{GOOGLE}*"])
+    client, tokens = await _refreshed_twice(provider, f"{GOOGLE}my-project")
+    assert len({t.refresh_token for t in tokens}) == 1
+    assert len({t.access_token for t in tokens}) == 3
+    alive = [await provider.load_access_token(t.access_token) is not None for t in tokens]
+    assert alive == [False, False, True]
+    refresh = await provider.load_refresh_token(client, tokens[0].refresh_token)
+    assert refresh is not None
+    await provider.revoke_token(refresh)
+    assert await provider.load_refresh_token(client, tokens[0].refresh_token) is None
+    assert await provider.load_access_token(tokens[-1].access_token) is None
+
+
+@pytest.mark.parametrize("callbacks", [[f"{CHATGPT}abc"], [f"{GOOGLE}my-project", CALLBACK]])
+async def test_every_other_clients_refresh_token_rotates(
+    tmp_path: Path, password_hash: str, callbacks: list[str]
+) -> None:
+    provider = _provider(tmp_path, password_hash, extra_redirect_uris=[f"{CHATGPT}*", f"{GOOGLE}*"])
+    client, tokens = await _refreshed_twice(provider, *callbacks)
+    assert len({t.refresh_token for t in tokens}) == 3
+    assert await provider.load_refresh_token(client, tokens[0].refresh_token) is None
     assert "refresh_reuse_detected" in provider.audit_path.read_text()
 
 
