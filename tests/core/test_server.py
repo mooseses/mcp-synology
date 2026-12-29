@@ -1060,7 +1060,7 @@ class TestWithheldToolsNotice:
                 "system": {"enabled": True, "permission": "write"},
                 "downloadstation": {"enabled": True, "permission": "write"},
                 "photos": {"enabled": True, "permission": "write"},
-                "storage": {"enabled": True},
+                "storage": {"enabled": True, "permission": "write"},
                 "surveillance": {"enabled": True, "permission": "write"},
                 "containermanager": {"enabled": True, "permission": "write"},
                 "packagecenter": {"enabled": True, "permission": "write"},
@@ -2301,7 +2301,8 @@ class TestInstructionComments:
 # enabled, with how to enable them.
 # +927: read_file_content (its description, two parameters) and DOWNLOADING's line on when to use
 # it rather than download_file.
-PAYLOAD_BUDGET_CHARS = 79_350
+# +443 by #1024: Storage's first WRITE tools, which a read-tier connection lists as withheld.
+PAYLOAD_BUDGET_CHARS = 79_793
 
 
 class TestPayloadBudget:
