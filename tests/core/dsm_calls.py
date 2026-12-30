@@ -17,6 +17,7 @@ READS = frozenset(
         "SYNO.Core.ExternalDevice.Storage.EUnit/list",
         "SYNO.Core.ExternalDevice.Storage.Setting/get",
         "SYNO.Core.ExternalDevice.Storage.USB/list",
+        "SYNO.Core.Package/list",
         "SYNO.Core.Region.NTP/get",
         "SYNO.Core.Share/list",
         "SYNO.Core.Share.Snapshot/get_schedule",
@@ -136,7 +137,6 @@ READS = frozenset(
         "SYNO.SurveillanceStation.SnapShot/List",
         # Container Manager and Package Center.
         "SYNO.Core.Package/get",
-        "SYNO.Core.Package/list",
         "SYNO.Core.Package.Feed/list",
         "SYNO.Core.Package.Installation/status",
         "SYNO.Core.Package.Server/list",
