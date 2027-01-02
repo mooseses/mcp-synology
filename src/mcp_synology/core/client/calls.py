@@ -42,18 +42,20 @@ _REPEATABLE_PREFIXES = ("get", "list", "count", "load", "is_")
 
 _REPEATABLE_METHODS = frozenset(
     {
+        "log",  # these three: SYNO.Docker's Project log, Registry search and tags
+        "search",
+        "tags",
         "info",
         "me",
         "query",
         "status",
         "show",
+        "check",  # Package Center's, before an install
         "onetime",
         "motionenum",
         "download",
         "peek_item_count",
         "potential_spares_dump",
-        # Container Manager's image pull: only reads the pull's progress.
-        "pull_status",
     }
 )
 

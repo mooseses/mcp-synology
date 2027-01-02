@@ -37,6 +37,8 @@ SPECS = {
     "photos": "photos-module-spec.md",
     "storage": "storage-module-spec.md",
     "surveillance": "surveillance-module-spec.md",
+    "packages": "packages-module-spec.md",
+    "containers": "containers-module-spec.md",
     "containermanager": "containermanager-module-spec.md",
     "packagecenter": "packagecenter-module-spec.md",
 }
@@ -44,7 +46,7 @@ SPECS = {
 _HEADING = re.compile(r"^### \d+\. `([a-z_]+)`", re.M)
 _TIER = re.compile(r"\*\*Permission tier:\*\*\s*(\w+)")
 _DESCRIPTION = re.compile(r"\*\*Tool description \(LLM-facing\):\*\*\s*\n((?:>.*\n?)+)")
-_PARAM_ROW = re.compile(r"^\|\s*`([a-z_]+)`\s*\|", re.M)
+_PARAM_ROW = re.compile(r"^\|\s*`([a-z_][a-z0-9_]*)`\s*\|", re.M)
 _TOP_SECTION = re.compile(r"^## ", re.M)
 
 
@@ -201,4 +203,7 @@ def test_only_tools_that_take_free_text_have_those_argument_names() -> None:
         # Refuses what `forges` refuses itself, and never echoes it (snapshot_writes.py).
         ("share_snapshot", "description"),
         ("create_download", "uri"),
+        # Refused only when empty or with a NUL, and never echoed (project_changes.py).
+        ("create_container_project", "compose"),
+        ("edit_container_project", "compose"),
     }

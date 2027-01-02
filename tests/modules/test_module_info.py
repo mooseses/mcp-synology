@@ -21,7 +21,10 @@ INFOS = {name: module.MODULE_INFO for name, module in _MODULE_REGISTRY.items()}
 
 def _parameters(module: str) -> set[str]:
     """Every parameter of the module's tools."""
-    config = make_test_config(modules={module: {"enabled": True, "permission": "admin"}})
+    settings = {t.setting: True for t in INFOS[module].tools if t.setting}
+    config = make_test_config(
+        modules={module: {"enabled": True, "permission": "admin", "settings": settings}}
+    )
     tools: Any = create_server(config)._tool_manager  # type: ignore[attr-defined]
     return {p for t in tools.list_tools() for p in inspect.signature(t.fn).parameters}
 
@@ -73,11 +76,12 @@ def test_every_replaced_photos_parameter_is_named() -> None:
     }
 
 
-@pytest.mark.parametrize("module", ["storage", "surveillance"])
+@pytest.mark.parametrize("module", ["storage", "surveillance", "packages", "containers"])
 def test_a_spec_quotes_the_section_as_sent(module: str) -> None:
     instructions = importlib.import_module(f"mcp_synology.modules.{module}.instructions")
     spec = Path(__file__).parents[2] / f"docs/specs/{module}-module-spec.md"
-    assert instructions.TEXT in spec.read_text(encoding="utf-8")
+    text = instructions.section(writes=True)
+    assert text in spec.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("module", ["photos", "filestation"])

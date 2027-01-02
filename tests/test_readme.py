@@ -32,10 +32,10 @@ from typing import Any
 import pytest
 import yaml
 
-from mcp_synology.modules import PermissionTier
+from mcp_synology.modules import PermissionTier, default_annotations
 from mcp_synology.modules.filestation import TRANSFER_TIMEOUT
 from mcp_synology.modules.filestation.runtime import FileStationRuntime
-from mcp_synology.server.registry import _MODULE_REGISTRY
+from mcp_synology.server.registry import _MODULE_REGISTRY, FORK_MODULES
 
 README = (Path(__file__).resolve().parent.parent / "README.md").read_text(encoding="utf-8")
 
@@ -46,8 +46,10 @@ SECTIONS = {
     "downloadstation": "Download Station",
     "storage": "Storage",
     "surveillance": "Surveillance Station",
-    "containermanager": "Container Manager",
-    "packagecenter": "Package Center",
+    "packages": "Package Center",
+    "containers": "Container Manager",
+    "containermanager": "Container Manager (fork)",
+    "packagecenter": "Package Center (fork)",
 }
 
 _TABLE_ROW = re.compile(r"^\| \[[^\]]+\]\(#[^)]+\) \| `([a-z]+)` \| ([^|]+) \| ([^|]+) \|", re.M)
@@ -160,6 +162,8 @@ def test_section_settings(module: str) -> None:
     schema = _MODULE_REGISTRY[module].MODULE_INFO.settings_schema
     blocks = [yaml.safe_load(b) for b in _YAML_BLOCK.findall(section)]
     config: dict[str, Any] = next(b for b in blocks if module in (b or {}).get("modules", {}))
+    # Another module's lines put in the middle would take this one's settings (#1035).
+    assert list(config["modules"]) == [module]
     module_config = config["modules"][module]
     if schema is None:
         assert "**Settings:** none." in section
@@ -306,3 +310,26 @@ def test_pypi_description_links_go_to_files_at_the_release_tag(pypi_description:
     for link in rewritten:
         path = link.removeprefix(_TAG_URL).split("#", 1)[0]
         assert (_ROOT / path).exists(), link
+
+
+def test_the_tools_that_arent_destructive_are_named() -> None:
+    """Clients may run one of these without asking."""
+    match = re.search(r"so is every WRITE tool except (.+?)\. In `containermanager`", README)
+    assert match, "the sentence on destructive tools is missing or reworded"
+    write = PermissionTier.WRITE
+
+    def mild(modules: set[str]) -> set[str]:
+        return {
+            tool.name
+            for name in modules
+            for tool in _MODULE_REGISTRY[name].MODULE_INFO.tools
+            if tool.permission_tier is write
+            and not (tool.annotations or default_annotations(write)).destructive_hint
+        }
+
+    assert set(re.findall(r"`([a-z_]+)`", match[1])) == mild(
+        set(_MODULE_REGISTRY) - set(FORK_MODULES)
+    )
+    ours = re.search(r"In `containermanager` and `packagecenter`, (.+?) aren't either\.", README)
+    assert ours, "the sentence on this fork's tools is missing or reworded"
+    assert set(re.findall(r"`([a-z_]+)`", ours[1])) == mild(set(FORK_MODULES))

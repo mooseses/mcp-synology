@@ -13,13 +13,17 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from mcp_synology.core.paging import check_range
 from mcp_synology.modules.containermanager.containers import get_container_logs
+from mcp_synology.modules.containers.images import list_image_tags, search_image_registry
+from mcp_synology.modules.containers.logs import get_container_log, list_container_events
 from mcp_synology.modules.downloadstation.tasks import list_downloads
 from mcp_synology.modules.packagecenter.packages import browse_packages
+from mcp_synology.modules.packages.search import search_packages
 from mcp_synology.modules.photos.browse import list_photo_collections, list_photos
 from mcp_synology.modules.storage.disks import get_disk
 from mcp_synology.modules.storage.snapshots import list_snapshots
 from mcp_synology.modules.surveillance.logs import list_surveillance_logs
 from mcp_synology.modules.surveillance.recordings import list_camera_snapshots, list_recordings
+from mcp_synology.server.registry import FORK_MODULES
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "mcp_synology"
@@ -134,6 +138,36 @@ REFUSES: dict[str, tuple[Any, dict[str, Any], str, dict[str, tuple[str, list[int
         "Browse packages",
         {"offset": ("0 or more", [-1], None), "limit": ("1–200", [0, 201], None)},
     ),
+    "search_packages": (
+        search_packages,
+        {},
+        "Search packages",
+        {"offset": ("0 or more", [-1], None), "limit": ("1–200", [0, 201], None)},
+    ),
+    "get_container_log": (
+        get_container_log,
+        {"container": "c"},
+        "Get container log",
+        {"offset": ("0 or more", [-1], None), "limit": ("1–500", [0, 501], None)},
+    ),
+    "list_container_events": (
+        list_container_events,
+        {},
+        "List container events",
+        {"offset": ("0 or more", [-1], None), "limit": ("1–500", [0, 501], None)},
+    ),
+    "search_image_registry": (
+        search_image_registry,
+        {"query": "q"},
+        "Search image registry",
+        {"limit": ("1–50", [0, 51], None)},
+    ),
+    "list_image_tags": (
+        list_image_tags,
+        {"image": "i"},
+        "List image tags",
+        {"limit": ("1–500", [0, 501], None)},
+    ),
 }
 
 # File Station refuses none: a negative offset is read as 0 (#389) and `limit=0` as all.
@@ -177,10 +211,13 @@ _RANGED = {"offset", "limit", "history_limit"}
 def test_every_paging_argument_is_covered() -> None:
     """Every `offset`, `limit` or `history_limit` a tool serves is in `REFUSES`, whose test then
     needs the shared check, or in `REFUSES_NONE`: a new tool's can't go unchecked unnoticed."""
-    served = json.loads(
-        (SNAPSHOTS / "all-modules-write.json").read_text(encoding="utf-8"),
-    )
-    tools = served["tools"] if isinstance(served, dict) else served
+    # This fork's modules aren't in the all-modules case: upstream's are (`FORK_MODULES`).
+    cases = ["all-modules", *FORK_MODULES]
+    tools = [
+        tool
+        for case in cases
+        for tool in json.loads((SNAPSHOTS / f"{case}-write.json").read_text(encoding="utf-8"))
+    ]
     arguments = {
         (tool["name"], param)
         for tool in tools

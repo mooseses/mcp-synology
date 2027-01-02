@@ -7,9 +7,11 @@ from typing import TYPE_CHECKING
 
 from mcp_synology.modules import PermissionTier, filter_tools_by_permission
 from mcp_synology.modules import containermanager as _containermanager_mod
+from mcp_synology.modules import containers as _containers_mod
 from mcp_synology.modules import downloadstation as _downloadstation_mod
 from mcp_synology.modules import filestation as _filestation_mod
 from mcp_synology.modules import packagecenter as _packagecenter_mod
+from mcp_synology.modules import packages as _packages_mod
 from mcp_synology.modules import photos as _photos_mod
 from mcp_synology.modules import storage as _storage_mod
 from mcp_synology.modules import surveillance as _surveillance_mod
@@ -35,9 +37,22 @@ _MODULE_REGISTRY: dict[str, ModuleType] = {
     "downloadstation": _downloadstation_mod,
     "storage": _storage_mod,
     "surveillance": _surveillance_mod,
+    "packages": _packages_mod,
+    "containers": _containers_mod,
     "containermanager": _containermanager_mod,
     "packagecenter": _packagecenter_mod,
 }
+
+# This fork's own modules, each beside upstream's for the same DSM package. The two of a pair
+# have tools with the same names, so a config enables one of them (`module_settings` refuses
+# both).
+FORK_MODULES: dict[str, str] = {"containermanager": "containers", "packagecenter": "packages"}
+
+
+def other_of_pair(mod_name: str) -> str | None:
+    """The module that can't be enabled together with this one, or None."""
+    pairs = {**FORK_MODULES, **{theirs: ours for ours, theirs in FORK_MODULES.items()}}
+    return pairs.get(mod_name)
 
 
 def _writes_registered(module: ModuleType, allowed: set[str]) -> bool:
@@ -49,7 +64,7 @@ def _writes_registered(module: ModuleType, allowed: set[str]) -> bool:
 
 
 def _module_plan(config: AppConfig) -> _ModulePlan:
-    """Each enabled, known module with its config and the tools its permission allows."""
+    """Each enabled, known module with its config and the tools its tier and settings allow."""
     plan: _ModulePlan = []
     for mod_name, mod_config in config.modules.items():
         if not mod_config.enabled:
@@ -64,7 +79,7 @@ def _module_plan(config: AppConfig) -> _ModulePlan:
                 mod_name,
                 module,
                 mod_config,
-                filter_tools_by_permission(module.MODULE_INFO.tools, tier),
+                filter_tools_by_permission(module.MODULE_INFO.tools, tier, mod_config.settings),
             )
         )
     return plan

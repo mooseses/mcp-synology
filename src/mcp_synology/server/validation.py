@@ -15,7 +15,7 @@ from mcp_synology.core.display import shown_local
 from mcp_synology.core.local_paths import has_control_character
 from mcp_synology.modules.runtime import module_local_roots
 from mcp_synology.server.instructions import _read_instructions_file
-from mcp_synology.server.registry import _MODULE_REGISTRY, _module_plan
+from mcp_synology.server.registry import _MODULE_REGISTRY, FORK_MODULES, _module_plan
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
@@ -122,7 +122,7 @@ def module_settings(config: AppConfig) -> dict[str, BaseModel | None]:
 def _module_settings(config: AppConfig) -> tuple[dict[str, BaseModel | None], list[Any]]:
     """`module_settings`' result, and its problems as pydantic's error dicts."""
     settings: dict[str, BaseModel | None] = {}
-    errors: list[Any] = []
+    errors: list[Any] = _both_of_a_pair_problems(config)
     for name, mod_config in config.modules.items():
         module = _MODULE_REGISTRY.get(name)
         if module is None or not mod_config.enabled:
@@ -138,6 +138,25 @@ def _module_settings(config: AppConfig) -> tuple[dict[str, BaseModel | None], li
                 {**err, "loc": ("modules", name, "settings", *err["loc"])} for err in e.errors()
             )
     return settings, errors
+
+
+def _both_of_a_pair_problems(config: AppConfig) -> list[Any]:
+    """Two modules for the same DSM package, whose tools share names: the SDK would serve the
+    first of each name and drop the other, so which module answers would depend on the order."""
+    on = {name for name, mod in config.modules.items() if mod.enabled}
+    return [
+        {
+            "loc": ("modules", ours),
+            "msg": (
+                f"{ours} and {theirs} can't both be enabled: they're two modules for the same "
+                "DSM package, and some of their tools have the same names. Set `enabled: false` "
+                "for one of them, or remove it."
+            ),
+            "type": "value_error",
+        }
+        for ours, theirs in FORK_MODULES.items()
+        if {ours, theirs} <= on
+    ]
 
 
 def _no_known_module_problem(config: AppConfig) -> list[Any]:

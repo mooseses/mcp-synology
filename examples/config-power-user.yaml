@@ -75,10 +75,11 @@ modules:
     enabled: true  # read-only here (permission: write adds the snapshot tools); needs a DSM administrator account
   surveillance:
     enabled: true  # read-only here (permission: write adds move_camera); the account needs a Surveillance Station privilege profile
-  containermanager:
-    enabled: true  # read-only here (permission: write adds start, stop, build, pull and delete); needs a DSM administrator account
-  packagecenter:
-    enabled: true  # read-only here (permission: write adds start, stop, update, install and uninstall); needs a DSM administrator account
+  packages:
+    enabled: true  # needs a DSM administrator account for changes, updates, the catalog and the full list
+    permission: write  # install, update, start, stop and uninstall packages
+  containers:
+    enabled: true  # Container Manager (Docker on DSM 7.1); read-only here (permission: write adds start, stop, delete, images, registries and networks; with settings: allow_create: true also creating and editing containers and projects); needs a DSM administrator account
 
 logging:
   level: debug

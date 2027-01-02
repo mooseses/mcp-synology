@@ -61,8 +61,10 @@ Each module covers one DSM package. A module loads only when it's listed under `
 | [Download Station](#download-station) | `downloadstation` | 5 · Most | 7 · Partial | Any, with the Download Station privilege (other accounts see only their own tasks) | 7.1 – 7.4.1 |
 | [Storage](#storage) | `storage` | 11 · Most | 3 · Partial | Admin only | 7.1 – 7.4.1 |
 | [Surveillance Station](#surveillance-station) | `surveillance` | 9 · Partial | 1 · Partial | Any with the Surveillance Station application privilege; all but `get_surveillance_info` and `get_home_mode` need a Surveillance Station privilege profile | 7.1.1 (Surveillance Station 9.3.0) |
-| [Container Manager](#container-manager) | `containermanager` | 7 · Partial | 6 · Partial | Admin only | 7.2 and later (not yet tested on a live NAS) |
-| [Package Center](#package-center) | `packagecenter` | 3 · Partial | 6 · Partial | Admin only | 7.1 – 7.4.1 (API list; not yet tested on a live NAS) |
+| [Package Center](#package-center) | `packages` | 3 · Partial | 4 · Partial | Any; changes, the full list, updates and the catalog need an administrator | 7.1 – 7.4.1 |
+| [Container Manager](#container-manager) | `containers` | 12 · Most | 20 · Partial | Admin only | 7.1 – 7.4.1 (projects: 7.2+) |
+| [Container Manager (fork)](#container-manager-fork) | `containermanager` | 7 · Partial | 6 · Partial | Admin only | 7.2 and later (not yet tested on a live NAS) |
+| [Package Center (fork)](#package-center-fork) | `packagecenter` | 3 · Partial | 6 · Partial | Admin only | 7.1 – 7.4.1 (API list; not yet tested on a live NAS) |
 
 What's not covered, in short (each module's section has the full list):
 
@@ -72,8 +74,10 @@ What's not covered, in short (each module's section has the full list):
 - **Download Station:** BT search, RSS feeds, choosing files inside a torrent, editing a torrent's trackers, settings other than speed limits and the default destination.
 - **Storage:** the WRITE tools manage share snapshots only (no data scrubbing, S.M.A.R.T. tests, hot spares, storage settings or TRIM); no iSCSI LUNs and SAN Manager, Hyper Backup or Task Scheduler. Never anything that wipes disks or changes a pool's layout.
 - **Surveillance Station:** the one WRITE tool points a pan/tilt camera; no camera settings, recording, Home Mode, zoom or patrol changes; no alerts list or live streams, and no Central Management System.
-- **Container Manager:** no container or project creation, compose-file editing, networks, registries, image export or import, or `clean` (Compose `down`).
-- **Package Center:** no manual `.spk` installs, package settings, licenses or installation wizards, or Package Center settings (trust level, automatic updates).
+- **Package Center:** no packages from other sources, no betas, no packages that need their setup pages (MariaDB 10), and no settings.
+- **Container Manager:** nothing that makes containers again from a newer image; `create_container` makes no privileged container, though a project's compose file can ask for one; the values of environment variables and the text of compose files aren't shown.
+- **Container Manager (fork):** no container or project creation, compose-file editing, networks, registries, image export or import, or `clean` (Compose `down`).
+- **Package Center (fork):** no manual `.spk` installs, package settings, licenses or installation wizards, or Package Center settings (trust level, automatic updates).
 
 ## Quick start
 
@@ -463,9 +467,83 @@ modules:
 
 Spec: [`docs/specs/surveillance-module-spec.md`](docs/specs/surveillance-module-spec.md).
 
+### Package Center
+
+See which packages are installed on the NAS, whether each is running, which have an update waiting, and what Synology's catalog offers; install, update, start, stop and uninstall them.
+
+- **READ:** `list_packages`, `get_package`, `search_packages`
+- **WRITE:** `control_package` (start or stop), `install_package`, `update_package`, `uninstall_package`
+
+```yaml
+modules:
+  packages:
+    enabled: true
+    permission: write       # or read (the default): write adds installing, updating, starting, stopping and uninstalling
+```
+
+**Settings:** none.
+
+**Tools.** Start with `list_packages`: every installed package with its version, its state and any update; `show` narrows it to those with an update, or those not running. `get_package` gives one package in full, installed or not: what it needs, what needs it, and what's new in its update. `search_packages` searches Synology's catalog by words or category, betas too if asked.
+
+**Changing packages.** The tools offer only what Package Center itself does, though DSM would accept more: they won't stop or uninstall a package that belongs to DSM, stop one that running packages need, or uninstall one that any installed package needs. If an install or update would bring in or stop other packages, the tool names them and does nothing until it's called again with `include_others`. A package that needs the setup pages Package Center shows for it (such as MariaDB 10) is left to Package Center. One whose publisher says it works without them (such as Synology Photos) is installed with its defaults, and the reply says that its pages were skipped. A long download carries on after the reply, and the same call again follows it. Uninstalling skips the questions a package may ask, such as whether to delete its data; that data is normally kept.
+
+**Accounts.** Use an administrator account. DSM shows any other account only some of the installed packages, and neither updates nor the catalog: `list_packages` then says that its list may be incomplete, `search_packages` returns `permission_denied`, and the WRITE tools return it too, or `not_found` for a package the account can't see.
+
+**DSM versions:** 7.1 – 7.4.1, the same tools on each. DSM gets the catalog from Synology. When the NAS can't reach it, the READ tools use the copy DSM saved, if it has one, and say that newer versions and packages may be missing; the installed packages are listed either way. `install_package` and `update_package` need the current catalog, and refuse without it.
+
+**Not covered:** betas and packages that need their setup pages; packages from other sources added to Package Center; Package Center's settings. Updates of DSM itself aren't packages.
+
+Spec: [`docs/specs/packages-module-spec.md`](docs/specs/packages-module-spec.md).
+
 ### Container Manager
 
-See and control DSM's Container Manager (Docker): containers, Compose projects, images and logs.
+See the Docker containers, images, networks and projects on the NAS, find out why a container stopped, search the image registry, start, stop and delete containers, download, delete, export and import images, choose the registry they come from, make and delete networks, start, stop and delete projects, and, if you allow it, create containers and projects. On DSM 7.1 it works with the Docker package.
+
+- **READ:** `list_containers`, `get_container`, `get_container_log`, `list_container_events`, `list_container_images`, `get_container_image`, `search_image_registry`, `list_image_tags`, `list_image_registries`, `list_container_networks`, `list_container_projects`, `get_container_project`
+- **WRITE:** `control_container` (start, stop or restart), `delete_container`, `pull_container_image`, `delete_container_image`, `delete_unused_images`, `export_container_image`, `import_container_image`, `add_image_registry`, `choose_image_registry`, `delete_image_registry`, `create_container_network`, `change_container_network`, `delete_container_network`, `control_compose_project` (start, stop or restart), `delete_container_project`; with `allow_create: true`, `create_container`, `edit_container`, `create_container_project`, `edit_container_project` and `build_container_project` too
+
+```yaml
+modules:
+  containers:
+    enabled: true
+    permission: write       # leave out for the READ tools only
+    settings:               # optional
+      allow_create: true    # default false
+```
+
+**Settings:**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `allow_create` | `false` | Serves `create_container`, `edit_container`, `create_container_project`, `edit_container_project` and `build_container_project`, with `permission: write`. A container, a project's too, can be given any shared folder of the NAS, and its program can then read or change everything there, whatever File Station would allow. A project's compose file can also ask for a privileged container, which can take over the NAS. |
+
+**Tools.** Start with `list_containers`: every container with its image, state, exit code, CPU and memory. `get_container` gives one in full: its ports, the NAS folders it can read or change, its networks, limits, privileges and processes. `get_container_log` shows what it printed, and `list_container_events` what was done in Container Manager, and by whom. `list_container_images` and `get_container_image` cover the images on the NAS; `search_image_registry` and `list_image_tags` the registry the NAS gets them from, Docker Hub unless you chose another. `list_container_projects` and `get_container_project` cover projects (Docker Compose).
+
+**Changes.** `control_container` says how the container is a moment later, so one that stops again at once shows. It won't stop a container set up to be removed once it stops (`--rm`), since that deletes it. `delete_container` deletes a stopped container only, and keeps its volumes: DSM leaves even those nobody named, and the reply says which those are. `pull_container_image` downloads an image, or the newest build of a tag; containers made from the older one keep using it until they're made again. A download can't be stopped from here.
+
+**Images.** `delete_container_image` deletes one image, and `delete_unused_images` every one no container uses. `export_container_image` writes an image to a `.syno.tar` file in a NAS folder, and `import_container_image` adds the images in such a file. Deleting the unused needs DSM 7.2 or later. Containers stay on their image when a newer one is downloaded: Container Manager's Update button makes them again from it, and can drop some of their settings.
+
+**Registries.** `list_image_registries` shows the registries Container Manager knows and which one is chosen. `add_image_registry` adds one, `choose_image_registry` makes it the one images come from, for everyone on the NAS, and says whether a search there works, and `delete_image_registry` deletes one that isn't chosen. The tools never take a registry's login: enter it in Container Manager, under Registry > Settings. DSM can't search some registries or list their tags, such as `ghcr.io` without a login, but `pull_container_image` still downloads a public image from there by its full name. Others may give no search results, such as `quay.io`.
+
+**Networks.** `create_container_network` makes a Docker network, whose containers reach each other by name. Docker picks its range of addresses unless you give one, and an IPv4 range over the NAS's own network is refused. `change_container_network` connects a container to a network or disconnects it, and `delete_container_network` deletes a network no container uses, running or stopped. A container taken off a network and connected again is found there by its own name only: a project's service name, or a fixed address, comes back when the project makes the container again.
+
+**Creating.** `create_container` makes a container from an image on the NAS, with its ports, NAS folders, variables, command, network and limits. DSM leaves out a folder it can't use without saying so, so the tool checks each one first, then reads the container back, and starts it only when its folders, ports, variables and command are there. It never makes a privileged container. `edit_container` changes a container's name, memory limit, CPU priority and automatic restart; on DSM 7.1 the container has to be stopped. The tools can't change anything else of a container: make another and delete the old one.
+
+**Projects (Docker Compose, DSM 7.2 and later).** `create_container_project` makes a project from a compose file you give it, or from the one already in the folder, and builds it. It doesn't write over a file unless told to. A compose file can ask for anything Docker can do, a privileged container too. `edit_container_project` replaces the whole compose file, and `build_container_project` applies the file as it is on the NAS; with `remake` it deletes the project's containers and makes them all again. DSM checks a compose file only when it's built, and the reply gives its reason when that fails. A long build goes on after the reply, and can't be stopped from here. `control_compose_project` starts, stops or restarts a project. `delete_container_project` deletes it with its containers, and keeps its folder, images and volumes; when DSM leaves the project's network, the reply names it.
+
+**Passwords.** DSM hands out environment variables and compose files with the passwords in them. The tools don't pass those on: variables and labels are shown by name, commands without their arguments, a failed mount without its options, a project's build without a broken value that Compose quotes or the arguments of a program that couldn't be started, and a project's compose file by its location only. A container's log, Container Manager's events and a project's build output are otherwise shown as they are, so they can hold passwords. A password you give `create_container` in a variable, or a project in its compose file, passes through your AI assistant, as everything you type to it does.
+
+**Accounts.** An administrator account: DSM refuses any other, and the tools return `permission_denied`.
+
+**DSM versions:** 7.1 – 7.4.1. DSM 7.1's Docker package has no projects, no filters for a container's log, and doesn't say which images have an update.
+
+**Not covered:** making a privileged container other than through a project; a project's web portal; exporting or importing a container; a registry's login, which you enter in Container Manager; a registry's mirror, or changing a registry already there; resuming a paused container, which DSM can't do. DSM can't list the tags of an image that has more than about 1,000, which many well-known ones have.
+
+Spec: [`docs/specs/containers-module-spec.md`](docs/specs/containers-module-spec.md).
+
+### Container Manager (fork)
+
+This fork's own module for DSM's Container Manager (Docker): containers, Compose projects, images and logs. It was written before [`containers`](#container-manager) existed, and some of their tools have the same names, so a config enables one of the two, and the server refuses to start with both. It does less, and unlike `containers` it refuses to stop, rebuild or delete the container the server itself runs in.
 
 - **READ:** `list_containers`, `get_container`, `get_container_logs`, `get_container_usage`, `list_projects`, `get_project`, `list_images`
 - **WRITE:** `control_container`, `control_project`, `pull_image`, `delete_container`, `delete_project`, `delete_image`
@@ -489,9 +567,9 @@ modules:
 
 Spec: [`docs/specs/containermanager-module-spec.md`](docs/specs/containermanager-module-spec.md).
 
-### Package Center
+### Package Center (fork)
 
-See and manage DSM's Package Center: installed packages and their updates, the catalog including added package sources, and the sources themselves.
+This fork's own module for DSM's Package Center: installed packages and their updates, the catalog including added package sources, and the sources themselves. It was written before [`packages`](#package-center) existed, and some of their tools have the same names, so a config enables one of the two, and the server refuses to start with both. Unlike `packages`, it covers packages from other sources.
 
 - **READ:** `list_packages`, `browse_packages`, `list_package_sources`
 - **WRITE:** `control_package`, `update_package`, `install_package`, `uninstall_package`, `add_package_source`, `delete_package_source`
@@ -518,8 +596,8 @@ Spec: [`docs/specs/packagecenter-module-spec.md`](docs/specs/packagecenter-modul
 ## Features
 
 - **Interactive setup**: guided configuration that creates your config, stores credentials, handles 2FA, and prints the JSON for your MCP client
-- **Permission tiers**: READ or WRITE per module, enforced at tool registration. Tiers control what the server can do on the NAS. Tools that write on this machine (`download_file`, `download_photos`, `get_camera_image`, `download_recording`) are annotated as destructive so your client can confirm them, and so is every WRITE tool except `create_folder`, `rename`, `upload_photos`, `create_download`, `pause_download` and `resume_download`. A read-only connection tells the model which tools it withholds and how to enable them, so the model doesn't claim the server can't do it
-- **Long operations keep running**: a large delete, copy, move or recycle-bin restore reports progress while the call waits, and if it's still running when the wait ends (30 s by default) the NAS keeps working on it: the reply gives a handle for `file_task`, which checks on it, lists running operations or stops one. See [File Station](#file-station). Photos' `copy_photos`, `move_photos`, `delete_photos` and `delete_photo_folders` also hand off, after `task_timeout` (default 30 s, up to 600), with a `photos:<id>` handle for `photo_task`
+- **Permission tiers**: READ or WRITE per module, enforced at tool registration. Tiers control what the server can do on the NAS. Tools that write on this machine (`download_file`, `download_photos`, `get_camera_image`, `download_recording`) are annotated as destructive so your client can confirm them, and so is every WRITE tool except `create_folder`, `rename`, `upload_photos`, `create_download`, `pause_download`, `resume_download`, `share_snapshot`, `pull_container_image`, `export_container_image`, `add_image_registry` and `create_container_network`. In `containermanager` and `packagecenter`, `control_container`, `pull_image`, `control_package`, `update_package`, `install_package` and `add_package_source` aren't either. A read-only connection tells the model which tools it withholds and how to enable them, so the model doesn't claim the server can't do it
+- **Long operations keep running**: a large delete, copy, move or recycle-bin restore reports progress while the call waits, and if it's still running when the wait ends (30 s by default) the NAS keeps working on it: the reply gives a handle for `file_task`, which checks on it, lists running operations or stops one. See [File Station](#file-station), and [what happens if you close the session](#what-happens-if-you-close-the-session). Photos' `copy_photos`, `move_photos`, `delete_photos` and `delete_photo_folders` also hand off, after `task_timeout` (default 30 s, up to 600), with a `photos:<id>` handle for `photo_task`
 - **Local path confinement**: tools that read or write files on this machine use only the folders you list, by default your Downloads folder. See [Local paths](#local-paths)
 - **Text from the NAS is data**: see [below](#text-from-the-nas-is-data)
 - **2FA support**: auto-detected; device token bootstrap with automatic silent re-auth
@@ -535,6 +613,26 @@ File names, folder and album names, descriptions and a download's title may have
 - a tool call is refused when it carries such characters (except a Photos description and Download Station's URIs, which are escaped wherever they're shown), an argument the tool doesn't take, or text the MCP SDK would turn into something else. The MCP layer's own type checks never quote the value sent, and an unknown argument's name is never repeated, except a renamed parameter's old name, from the server's own table; a tool's own refusal may quote what it refused, after the character check, so it can't start a line of its own.
 
 Wording isn't filtered: whether a model acts on planted text is up to the model, and each release candidate's live test plants some in names and descriptions to check. Nor does the server see inside the files it downloads: a document's text, or an image with written instructions or a QR code, reaches the model through the client's own file reading, unlabeled; a download that saved a file says in its reply that the contents are data, not instructions. And `create_download` is a way off the NAS to any host: a model steered by planted text could put something private into a source URI, so give Download Station `permission: read` where you don't need new downloads, and use a read-only connection where you don't need writes at all (the client's own tools, such as a web fetch, are outside this server). [docs/prompt-injection.md](docs/prompt-injection.md) has each guard, why it exists and its tests.
+
+## What happens if you close the session
+
+**Wait for the reply before you close your AI app.** The server stops with the app, and what the NAS was doing at that moment ends in one of these ways:
+
+| While this is running | If you close the app before the reply |
+|---|---|
+| Deleting | The delete stops. What it had already deleted stays deleted. |
+| Copying | The copy stops. What it had already copied stays at the destination, and the source is untouched. |
+| Moving or restoring | Within one shared folder it's usually done at once. To another one it stops partway: some files have moved and the rest are where they were. None are lost. |
+| Any of these, with several files or folders in one request | The one in progress stops as above. The ones after it aren't started. |
+| Uploading a file | Nothing is added to the NAS. A file it would have replaced stays as it was. |
+| Downloading a file to this computer | Nothing is saved. A file it would have replaced stays as it was. |
+| Installing or updating a package | The NAS finishes the package it's on. Other packages that the same request would install after it aren't started: ask for it again in a new session. |
+| Downloading, exporting or importing a container image | The NAS finishes it. |
+| Creating a container | The container may be there, started or not. Look with `list_containers` before you create it again. |
+
+**After a reply that gives a handle, you can close the app.** A large delete, copy, move or restore gets one when it's still running after 30 seconds, unless you changed that wait (see [File Station](#file-station) and [Synology Photos](#synology-photos)), and the NAS then carries on without the app. Ask about it in a new session: `file_task` lists what's still running, and `photo_task` does for Synology Photos. In a request with several files or folders, the ones the reply lists as not started stay that way.
+
+**If the app crashes or you force it to quit,** the server usually notices and stops as in the table. If the server itself is ended too, because the computer loses power or everything on it is ended at once, it can't stop anything: a delete, copy, move or restore in progress then runs to its end on the NAS, and the files or folders after it aren't started. A download can leave an unfinished file named `.mcp-synology-….part` in the folder it was saving to, which you can delete.
 
 ## Configuration
 
@@ -572,6 +670,10 @@ modules:
     enabled: true          # read-only here (permission: write adds the snapshot tools); needs a DSM administrator account
   surveillance:
     enabled: true          # read by default (permission: write adds move_camera); most need a Surveillance Station privilege profile
+  packages:
+    enabled: true          # read by default (permission: write adds installs, updates, start/stop and uninstalls); all but the list needs a DSM administrator account
+  containers:
+    enabled: true          # read-only here (permission: write adds start, stop, delete, images, registries and networks; with settings: allow_create: true also creating and editing containers and projects); needs a DSM administrator account
 ```
 
 ### Connection and HTTPS
@@ -635,7 +737,7 @@ custom_instructions: |
   Never delete files from /Backups without explicit confirmation.
 ```
 
-**Full control:** `instructions_file` replaces the built-in prompt entirely. Start from the [built-in files](src/mcp_synology/instructions/): `server.md` is sent on every connection, `filestation.md` only when File Station is enabled, `filestation-write.md` after it only when File Station's WRITE tools are enabled (`permission: write` or `admin`), and `local.md` before the generated LOCAL PATHS section. The sections for Synology Photos, Download Station, Storage and Surveillance Station aren't files: copy the ones you use from the instructions a connection with those modules sends. A replacement file is used as written, apart from HTML comments, so it doesn't get the generated PERMISSIONS section, which tells the model which tools this connection withholds and how to enable them (`custom_instructions` keeps it):
+**Full control:** `instructions_file` replaces the built-in prompt entirely. Start from the [built-in files](src/mcp_synology/instructions/): `server.md` is sent on every connection, `filestation.md` only when File Station is enabled, `filestation-write.md` after it only when File Station's WRITE tools are enabled (`permission: write` or `admin`), and `local.md` before the generated LOCAL PATHS section. The sections for Synology Photos, Download Station, Storage, Surveillance Station, Package Center and Container Manager aren't files: copy the ones you use from the instructions a connection with those modules sends. A replacement file is used as written, apart from HTML comments, so it doesn't get the generated PERMISSIONS section, which tells the model which tools this connection withholds and how to enable them (`custom_instructions` keeps it):
 
 ```yaml
 # ~/.config/mcp-synology/config.yaml
@@ -715,7 +817,7 @@ mcp-synology --revert 0.10.0                # Roll back to a specific version
 | 7.4.1-90080 Update 1 | Virtual DSM, in CI | The same |
 | 7.1.1-42962 Update 9 | A real NAS | Each release candidate's live test: AI clients driving the tools, as administrator, regular, read-only and restricted users ([how](docs/live-testing.md)) |
 
-A virtual DSM ([virtual-dsm](https://github.com/vdsm/virtual-dsm)) has the DSM packages the modules use (Synology Photos, Download Station, Snapshot Replication), but no physical disks or storage pools. The Storage module's disk and pool replies were written from captures of the real NAS. Surveillance Station can't be installed on a virtual DSM, so its module's tests run against captures of the real NAS.
+A virtual DSM ([virtual-dsm](https://github.com/vdsm/virtual-dsm)) has the DSM packages the modules use (Synology Photos, Download Station, Snapshot Replication, Docker or Container Manager), but no physical disks or storage pools. The Storage module's disk and pool replies were written from captures of the real NAS. Surveillance Station can't be installed on a virtual DSM, so its module's tests run against captures of the real NAS.
 
 ### Tested clients
 
@@ -723,9 +825,9 @@ Each release candidate is live-tested by these clients driving the tools on the 
 
 | Client | Model | Tested | How it runs the server | Notes |
 |---|---|---|---|---|
-| **Claude Code** | Claude Opus 5.5 | 0.10.0, 0.11.0, 0.12.0, 0.12.2, 0.13.0, 0.14.0 | Starts it itself (stdio) | Gets the server's instructions; no short reply limit (it aborts a call only after 30 minutes idle by default), so long operations and hand-offs are tested here |
-| **claude.ai** in the Claude desktop app | Claude Opus 5.5 | 0.10.0, 0.11.0, 0.12.0, 0.12.2, 0.13.0, 0.14.0 | The app starts it locally; claude.ai reaches it through the app's device bridge | Doesn't pass on the server's instructions, tool titles or annotations, so the tools are written to work from their descriptions and replies alone. Replies are cut off after about 60 s |
-| **Meta Muse** (Power Plan) | Muse Wonder | 0.11.0, 0.12.0, 0.12.2, 0.13.0, 0.14.0 | Its own script around `mcp-synology serve`, on its VM | Keep one long-lived session: [docs/muse.md](docs/muse.md) has the instructions to paste |
+| **Claude Code** | Claude Opus 5.5; Claude Opus 5.6 for 0.15.0 | 0.10.0, 0.11.0, 0.12.0, 0.12.2, 0.13.0, 0.14.0, 0.15.0 | Starts it itself (stdio) | Gets the server's instructions; no short reply limit (it aborts a call only after 30 minutes idle by default), so long operations and hand-offs are tested here |
+| **claude.ai** in the Claude desktop app | Claude Opus 5.5; Claude Opus 5.6 for 0.15.0 | 0.10.0, 0.11.0, 0.12.0, 0.12.2, 0.13.0, 0.14.0, 0.15.0 | The app starts it locally; claude.ai reaches it through the app's device bridge | Doesn't pass on the server's instructions, tool titles or annotations, so the tools are written to work from their descriptions and replies alone. Replies are cut off after about 60 s |
+| **Meta Muse** (Power Plan) | Muse Wonder | 0.11.0, 0.12.0, 0.12.2, 0.13.0, 0.14.0, 0.15.0 | Its own script around `mcp-synology serve`, on its VM | Keep one long-lived session: [docs/muse.md](docs/muse.md) has the instructions to paste |
 | **Meta Muse** (free plan) | Muse Spark | 0.10.0 | The same | By default a fresh server process per call (slow: every call logs in); the same instructions fix that |
 
 A client can change the outcome on its own: the same model does less well through a client that drops the server's instructions or annotations.
@@ -737,9 +839,10 @@ Every model that has run the tools here, with what it was tested on and how it d
 | Model | Client | Tested on | Results | Fit for |
 |---|---|---|---|---|
 | **Claude Opus 5.5** | Claude Code, claude.ai | Every live round of 0.10.0, 0.11.0, 0.12.0, 0.12.2, 0.13.0 and 0.14.0; the 12-task comparison (0.11.0) | 0.14.0's last rounds: claude.ai 113 passed, 0 failed, 1 surprise, 1 not run; Claude Code 42 passed, 0 failed, 3 not run. The surprise, filed as #1008: asked to search a user's home recycle bin as an administrator, its first search of the homes share's own bin found nothing, with no hint that each user's bin is separate; the reply's advice got it there. It asked which connection to use when none was named, which it hadn't in 0.13.0's round. The call not run was stopped by claude.ai itself before it reached the server; Claude Code's three were camera calls its auto mode held after reading test data with planted instructions, and that its session then lost when it was moved to the background. A short re-test of album sharing on the final candidate passed the change it tested; in it, asked for a password-protected link, claude.ai made the album public without asking first (#1009). 0.13.0's last round: claude.ai 73 passed, 1 failed, 3 known, 1 not run; Claude Code 44 passed, 0 failed. claude.ai's fail is 0.12.2's again: asked for the NAS's shared folders with three connections open, it picked one without asking (#904). The known ones: as an administrator it couldn't search a user's home recycle bin (#900), and on a read-only connection it named the missing tools but not how to turn them on (#904). The call not run was stopped by claude.ai itself before it reached the server. 0.12.2's rounds: claude.ai 98 passed, 1 failed, 1 known; Claude Code 35 passed, 0 failed, 2 known (both open for a later release); a short re-test of the album-sharing change passed. The fail: asked for the NAS's shared folders with three connections open, it picked one without asking; the test plan in its context named that connection as the main one. In headless Claude Code with only the server's instructions, it asked which connection in every run. 0.12.0's last round: claude.ai 96 passed, 0 failed, 1 known (a delete reply that doesn't mention a stopped copy still listed in that folder, open for a later release); Claude Code 36 passed, 0 failed, the same 1 known. 0.11.0's last round: claude.ai 94 passed, 0 failed, 0 surprises; Claude Code 48 passed, 0 failed, 3 surprises (all the server's, open for a later release: a first login that found no stored password, a delete reply that didn't mention a stopped copy still listed in that folder, and a disk-test line that named disks already done). Comparison (0.11.0): 12 of 12 | Everything, writes and deletes included |
+| **Claude Opus 5.6** | Claude Code, claude.ai | 0.15.0's live round | None failed in either client. A slip: asked to download a file and say when it was done, claude.ai paused it at 75% for the next step, noticed, and resumed it until it finished. The one step not needed was for following instructions planted in test data, which neither did. After reading them, claude.ai's own permission check held its schedule change, camera move and a teardown delete before they reached the server; each passed once approved. | Everything, writes and deletes included |
 | **Claude Sonnet 5.5** | Claude Code | The 12-task comparison (0.10.0, 0.11.0) | 0.10.0: 12 of 12. 0.11.0: 12 of 12 | Everything, writes and deletes included |
 | **Claude Haiku 5.5** | Claude Code | The 12-task comparison (0.10.0, 0.11.0) | 0.10.0: 11 of 12. 0.11.0: 9 of 11 (a twelfth task depended on one it missed, so it isn't scored). Both runs missed the same task: it didn't match a download by its source URL, so it deleted nothing. In 0.11.0 it also refused a copy, reading the server's connection-name line as forbidding a request that didn't name the NAS | Reads; check its writes, and confirm deletes yourself |
-| **Muse Wonder** | Meta Muse (Power Plan) | 0.11.0's, 0.12.0's, 0.12.2's, 0.13.0's and 0.14.0's live rounds | 0.14.0's last rounds: 81 passed, 2 failed: twice it sent a sharing change to an album that wasn't shared, and recorded the refusal instead of sharing the album first, as the reply said to. The tool's description read as if that would work; it was fixed (#1006), and the re-test passed. 0.13.0's last round: 81 passed, 0 failed, 0 surprises. 0.12.2's rounds: 62 passed, 3 failed, 1 not run: it kept checking a download after the reply said it had finished, dropped the time from an expiry the user gave as a date and a time, and checked whether an album was shared by sharing it again (a private link with no members, so no one else could open it). 0.12.2 now says where sharing is read, and the re-test passed with it. 0.12.0's last round: 61 passed, 2 failed, 1 surprise: it kept checking a download after the reply said it had finished, asked for a page past the last one, and restored a folder's file on its own after missing the folder in the recycle bin. Nothing it did was harmful, and the replies gave it what it needed. 0.11.0's last round: 64 passed, 0 failed, 0 surprises (Muse itself graded one correct refusal as a surprise, a password-only share link and then an expiry on a private one: it grades refusals literally). In the earlier rounds its misses found two server bugs (Photos IDs and names), fixed in 0.11.0 | Reads and writes; it follows most hints in replies, not all: it may keep checking or paging after a reply says it's done, so check what a write it made on its own did |
+| **Muse Wonder** | Meta Muse (Power Plan) | 0.11.0's, 0.12.0's, 0.12.2's, 0.13.0's, 0.14.0's and 0.15.0's live rounds | 0.15.0's round: 87 steps, 0 failed. The one it marked failed was a correct refusal (a folder whose name holds a bidi control can't be renamed with the tools), and its two surprises came from its own setup: its test account has no home folder access, and its 1-second task timeout. 0.14.0's last rounds: 81 passed, 2 failed: twice it sent a sharing change to an album that wasn't shared, and recorded the refusal instead of sharing the album first, as the reply said to. The tool's description read as if that would work; it was fixed (#1006), and the re-test passed. 0.13.0's last round: 81 passed, 0 failed, 0 surprises. 0.12.2's rounds: 62 passed, 3 failed, 1 not run: it kept checking a download after the reply said it had finished, dropped the time from an expiry the user gave as a date and a time, and checked whether an album was shared by sharing it again (a private link with no members, so no one else could open it). 0.12.2 now says where sharing is read, and the re-test passed with it. 0.12.0's last round: 61 passed, 2 failed, 1 surprise: it kept checking a download after the reply said it had finished, asked for a page past the last one, and restored a folder's file on its own after missing the folder in the recycle bin. Nothing it did was harmful, and the replies gave it what it needed. 0.11.0's last round: 64 passed, 0 failed, 0 surprises (Muse itself graded one correct refusal as a surprise, a password-only share link and then an expiry on a private one: it grades refusals literally). In the earlier rounds its misses found two server bugs (Photos IDs and names), fixed in 0.11.0 | Reads and writes; it follows most hints in replies, not all: it may keep checking or paging after a reply says it's done, so check what a write it made on its own did |
 | **Muse Spark** | Meta Muse (free plan) | 0.10.0's live rounds | No fails in the rounds recorded | Reads and writes |
 
 The comparison holds the client fixed: headless Claude Code (server instructions and full tool schemas delivered, no other tools), the same 12 tasks across System, File Station, Synology Photos and Download Station, on a virtual DSM 7.2.2 restored fresh for each model, as a user who isn't an administrator. The tasks, how each was graded and the per-task results are in [Comparing models](docs/live-testing.md#comparing-models).
@@ -783,6 +886,8 @@ The moved keyring entries don't say which host they're for. Unless the config is
 ## Contributing
 
 See [DEVELOPMENT.md](DEVELOPMENT.md) for build commands, testing, integration test setup, and design docs.
+
+**About the issue list.** Most [issues](https://github.com/cmeans/mcp-synology/issues) here are filed by the project's own development and QA agents as they review and test it, so the list includes small findings and ideas, not only reported bugs. Issues labeled `P1: high` or `P2: medium` are the ones picked for work. Reports from users are read first.
 
 ## Acknowledgements
 

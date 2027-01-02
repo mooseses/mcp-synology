@@ -35,7 +35,7 @@ from mcp_synology.modules import ModuleSettings, RegisterContext
 from mcp_synology.modules.filestation import FileStationSettings
 from mcp_synology.modules.photos import PhotosSettings
 from mcp_synology.server import create_server
-from mcp_synology.server.registry import _MODULE_REGISTRY
+from mcp_synology.server.registry import _MODULE_REGISTRY, FORK_MODULES
 from mcp_synology.server.validation import (
     _is_same_file,
     config_notices,
@@ -529,6 +529,29 @@ class TestModuleSettings:
                 assert settings[name] is None
             else:
                 assert isinstance(settings[name], schema)
+
+    def test_both_modules_of_a_pair_are_refused(self) -> None:
+        """This fork's module and upstream's for one DSM package share tool names."""
+        for ours, theirs in FORK_MODULES.items():
+            names = [
+                {t.name for t in _MODULE_REGISTRY[m].MODULE_INFO.tools} for m in (ours, theirs)
+            ]
+            assert names[0] & names[1]
+            with pytest.raises(ValueError, match=f"{ours} and {theirs} can't both be enabled"):
+                module_settings(load_config_from({ours: {}, theirs: {}}))
+            for off in (ours, theirs):
+                kept = module_settings(
+                    load_config_from({**{ours: {}, theirs: {}}, off: {"enabled": False}})
+                )
+                assert set(kept) == {ours, theirs} - {off}
+
+    def test_only_pairs_share_tool_names(self) -> None:
+        owners: dict[str, set[str]] = {}
+        for name, module in _MODULE_REGISTRY.items():
+            for tool in module.MODULE_INFO.tools:
+                owners.setdefault(tool.name, set()).add(name)
+        shared = {frozenset(o) for o in owners.values() if len(o) > 1}
+        assert shared == {frozenset(pair) for pair in FORK_MODULES.items()}
 
     def test_a_disabled_or_unknown_modules_settings_arent_read(self) -> None:
         config = load_config_from(

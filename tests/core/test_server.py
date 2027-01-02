@@ -27,6 +27,7 @@ from typing_extensions import TypeAliasType
 
 from mcp_synology.core.formatting import forges
 from mcp_synology.modules import PermissionTier
+from mcp_synology.modules.containers import MODULE_INFO as CONTAINERS
 from mcp_synology.modules.filestation import instructions as fs_instructions
 from mcp_synology.modules.params import NumberIsText
 from mcp_synology.modules.photos import MODULE_INFO as PHOTOS_INFO
@@ -44,7 +45,7 @@ from mcp_synology.server.instructions import (
 )
 from mcp_synology.server.manager import SharedClientManager
 from mcp_synology.server.protocol import _SynologyServer
-from mcp_synology.server.registry import _MODULE_REGISTRY
+from mcp_synology.server.registry import _MODULE_REGISTRY, FORK_MODULES
 from mcp_synology.server.replies import REPLY_LABEL
 from mcp_synology.server.validation import config_notices
 from tests.conftest import BASE_URL, make_test_config
@@ -1062,11 +1063,30 @@ class TestWithheldToolsNotice:
                 "photos": {"enabled": True, "permission": "write"},
                 "storage": {"enabled": True, "permission": "write"},
                 "surveillance": {"enabled": True, "permission": "write"},
-                "containermanager": {"enabled": True, "permission": "write"},
-                "packagecenter": {"enabled": True, "permission": "write"},
+                "packages": {"enabled": True, "permission": "write"},
+                "containers": {
+                    "enabled": True,
+                    "permission": "write",
+                    "settings": {"allow_create": True},
+                },
             }
         )
         assert "PERMISSIONS" not in text
+
+    @pytest.mark.parametrize("value", [None, False])
+    def test_a_tool_behind_a_setting_is_named_with_it(self, value: object) -> None:
+        settings = {} if value is None else {"allow_create": value}
+        text = self._instructions(
+            modules={"containers": {"permission": "write", "settings": settings}}
+        )
+        behind = [t.name for t in CONTAINERS.tools if t.setting == "allow_create"]
+        assert len(behind) == 5
+        assert f"containers withholds {', '.join(behind)} here." in text
+        assert "sets `allow_create: true` under `settings:` for containers" in text
+        text = self._instructions(modules={"containers": {"settings": settings}})
+        line = next(x for x in text.splitlines() if x.startswith("- containers is read-only"))
+        assert "`permission: write`" in line
+        assert "build_container_project also need `allow_create: true`" in line
 
     @pytest.mark.parametrize(("module", "tools"), [("containermanager", 13), ("packagecenter", 9)])
     def test_container_and_package_modules_say_how_to_enable_them(
@@ -1078,6 +1098,14 @@ class TestWithheldToolsNotice:
             f"- The {module} module ({tools} tools) is not enabled. The user can add `{module}` "
             "under `modules:` in the mcp-synology config (it needs a DSM administrator account)."
         )
+
+    def test_the_other_of_a_pair_isnt_offered(self) -> None:
+        """The two can't both be enabled, so saying how to enable the second would mislead."""
+        on = {"enabled": True, "permission": "write"}
+        for ours, theirs in FORK_MODULES.items():
+            for enabled, other in ((ours, theirs), (theirs, ours)):
+                text = self._instructions(modules={"filestation": on, enabled: on})
+                assert f"The {other} module" not in text
 
     def test_module_not_enabled_is_named(self) -> None:
         text = self._instructions(modules={"filestation": {"enabled": True, "permission": "write"}})
@@ -1294,6 +1322,8 @@ ALL_MODULES: dict[str, Any] = {
     "photos": {"enabled": True, "permission": "write"},
     "storage": {"enabled": True},
     "surveillance": {"enabled": True},
+    "packages": {"enabled": True},
+    "containers": {"enabled": True},
 }
 
 
@@ -1738,7 +1768,7 @@ class TestServedSchemas:
 
     async def test_client_sees_no_titles_or_null_unions(self) -> None:
         tools, _ = await _served(create_server(make_test_config(modules=ALL_MODULES)))
-        assert len(tools) == 69
+        assert len(tools) == 84
         for tool in tools:
             for node in _walk(tool.input_schema):
                 if isinstance(node, dict):
@@ -1820,6 +1850,13 @@ class TestIdParameters:
             ("edit_download", "task_ids"),
             ("get_volume", "volume"),
             ("get_disk", "disk"),
+            # `SynologyPhotos`; and words to look for, not an ID.
+            ("get_package", "package"),
+            ("search_packages", "query"),
+            # Names, where a number is that name (`NumberIsText`).
+            ("get_container", "container"),
+            ("get_container_log", "container"),
+            ("get_container_image", "image"),
         }
     )
 
@@ -2297,12 +2334,24 @@ class TestInstructionComments:
 # +387 by #904's tier 1: copy_files and move_files say to search, count and confirm first for
 # files the user names by a pattern or description
 # (MOVING AND ORGANIZING FILES, which Claude Desktop's chat doesn't deliver).
-# +347: the PERMISSIONS section names the containermanager and packagecenter modules as not
-# enabled, with how to enable them.
 # +927: read_file_content (its description, two parameters) and DOWNLOADING's line on when to use
 # it rather than download_file.
 # +443 by #1024: Storage's first WRITE tools, which a read-tier connection lists as withheld.
-PAYLOAD_BUDGET_CHARS = 79_793
+# +3,665 by #1035: Package Center's three READ tools and its instructions section; two of them are
+# discovery tools, so they carry the connection rule. Sent only when the module is enabled.
+# +661 by #1035's WRITE tools: a read-tier connection lists the four as withheld, and is told
+# what they need.
+# +7,097 by #268: Container Manager's eleven READ tools and its instructions section; two of
+# them are discovery tools. Sent only when the module is enabled.
+# +726 by #268's first WRITE tools: a read-tier connection lists the three as withheld.
+# +372 by create_container and edit_container (#268): a read-tier connection lists them as
+# withheld, with the setting they need.
+# +234 by the container network tools (#268): a read-tier connection lists the three as withheld.
+# +432 by the registry tools (#268): a read-tier connection lists the three WRITE tools as withheld.
+# +282 by the image tools (#268): a read-tier connection lists the four WRITE tools as withheld.
+# +630 by the project tools (#268): a read-tier connection lists the five as withheld, three of them
+# with the setting they need.
+PAYLOAD_BUDGET_CHARS = 93_545
 
 
 class TestPayloadBudget:
@@ -3302,14 +3351,14 @@ class TestRulesInDescriptions:
         "downloadstation",
         "storage",
         "surveillance",
-        "containermanager",
-        "packagecenter",
+        "packages",
+        "containers",
     )
 
     def test_every_module_names_its_discovery_tools(self) -> None:
         from mcp_synology.server.registry import _MODULE_REGISTRY
 
-        assert set(_MODULE_REGISTRY) == set(self.MODULES)
+        assert set(_MODULE_REGISTRY) == {*self.MODULES, *FORK_MODULES}
         for name, module in _MODULE_REGISTRY.items():
             info = module.MODULE_INFO
             tools = {t.name: t for t in info.tools}
@@ -3318,15 +3367,22 @@ class TestRulesInDescriptions:
                 # Served on every tier, so a read-only connection carries the rules too.
                 assert tools[tool].permission_tier.name == "READ", (name, tool)
 
+    def _with_the_forks(self) -> tuple[str, ...]:
+        """The same with this fork's module of each pair in place of upstream's."""
+        ours = {theirs: name for name, theirs in FORK_MODULES.items()}
+        return tuple(ours.get(m, m) for m in self.MODULES)
+
+    @pytest.mark.parametrize("forks", [False, True], ids=["upstream", "fork"])
     @pytest.mark.parametrize("permission", ["read", "write"])
-    async def test_discovery_tools_carry_the_rules(self, permission: str) -> None:
+    async def test_discovery_tools_carry_the_rules(self, permission: str, forks: bool) -> None:
         from mcp_synology.server.registry import _MODULE_REGISTRY
 
-        modules = {m: {"enabled": True, "permission": permission} for m in self.MODULES}
+        names = self._with_the_forks() if forks else self.MODULES
+        modules = {m: {"enabled": True, "permission": permission} for m in names}
         tools, _ = await _served(create_server(make_test_config(modules=modules)))
         served = {t.name: t.description or "" for t in tools}
-        for name, module in _MODULE_REGISTRY.items():
-            info = module.MODULE_INFO
+        for name in names:
+            info = _MODULE_REGISTRY[name].MODULE_INFO
             writes = [t.name for t in info.tools if t.permission_tier.name != "READ"]
             for tool in info.discovery_tools:
                 text = served[tool]
@@ -3342,14 +3398,19 @@ class TestRulesInDescriptions:
         others = [
             n
             for n in served
-            if not any(n in m.MODULE_INFO.discovery_tools for m in _MODULE_REGISTRY.values())
+            if not any(n in _MODULE_REGISTRY[m].MODULE_INFO.discovery_tools for m in names)
         ]
         assert others and all("NAS connection" not in served[n] for n in others)
 
     async def test_every_description_fits_claude_codes_cut(self) -> None:
         """Claude Code 2.1.352 cuts a tool description after 4,096 characters (canary#11)."""
         modules = {m: {"enabled": True, "permission": "read"} for m in self.MODULES}
-        for config in (modules, {m: {**v, "permission": "write"} for m, v in modules.items()}):
+        ours = {m: {"enabled": True, "permission": "write"} for m in self._with_the_forks()}
+        for config in (
+            ours,
+            modules,
+            {m: {**v, "permission": "write"} for m, v in modules.items()},
+        ):
             tools, _ = await _served(create_server(make_test_config(modules=config)))
             for tool in tools:
                 assert len(tool.description or "") < 4096, tool.name

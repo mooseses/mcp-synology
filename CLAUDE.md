@@ -26,14 +26,14 @@ Changelog entries and releases are in `docs/releasing.md`. A new rule for one fo
 
 mcp-synology is an MCP server for Synology NAS devices. It exposes Synology DSM API functionality as MCP tools that Claude can use. Modular, secure (2FA-ready), permission-tiered. Python 3.11+, async throughout, Apache 2.0 licensed.
 
-**Current status:** v0.14.x — System monitoring (2 tools) + File Station (16 tools) + Synology Photos (19 tools) + Download Station (12 tools) + Storage (11 READ + 3 WRITE tools, administrator only) + Surveillance Station (9 READ + 1 WRITE tools) + Container Manager (7 READ + 6 WRITE, administrator only) + Package Center (3 READ + 6 WRITE, administrator only), CLI, integration and vdsm tests. Every module loads only when it's listed under `modules:`; `setup` writes File Station only.
+**Current status:** v0.15.x — System monitoring (2 tools) + File Station (16 tools) + Synology Photos (19 tools) + Download Station (12 tools) + Storage (11 READ + 3 WRITE tools, administrator only) + Surveillance Station (9 READ + 1 WRITE tools) + Package Center (3 READ + 4 WRITE tools) + Container Manager (12 READ + 20 WRITE tools, administrator only) + this fork's own `containermanager` (7 READ + 6 WRITE) and `packagecenter` (3 READ + 6 WRITE), each served instead of `containers` or `packages`, CLI, integration and vdsm tests. Every module loads only when it's listed under `modules:`; `setup` writes File Station only.
 
 ## Architecture
 
 Layered design: core → modules → server/CLI.
 
 - **Core** (`src/mcp_synology/core/`): DSM API client (async httpx), auth manager (session lifecycle, 2FA, keyring), YAML+Pydantic config loader, shared response formatters, typed exception hierarchy
-- **Modules** (`src/mcp_synology/modules/`): feature-specific tool handlers: System (2 tools), File Station (16: 8 READ + 8 WRITE), Photos (19: 4 READ + 15 WRITE), Download Station (12: 5 READ + 7 WRITE), Storage (14: 11 READ + 3 WRITE; administrator-only APIs), Surveillance Station (10: 9 READ + 1 WRITE), Container Manager (13: 7 READ + 6 WRITE), Package Center (9: 3 READ + 6 WRITE). Each declares `MODULE_INFO` with its API requirements and tool metadata. The README's coverage table and module sections are checked against `MODULE_INFO` and each `settings_schema` by `tests/test_readme.py`: update them in the same PR
+- **Modules** (`src/mcp_synology/modules/`): feature-specific tool handlers: System (2 tools), File Station (16: 8 READ + 8 WRITE), Photos (19: 4 READ + 15 WRITE), Download Station (12: 5 READ + 7 WRITE), Storage (14: 11 READ + 3 WRITE; administrator-only APIs), Surveillance Station (10: 9 READ + 1 WRITE), Package Center (7: 3 READ + 4 WRITE), Container Manager (32: 12 READ + 20 WRITE; administrator-only APIs), and this fork's `containermanager` (13: 7 READ + 6 WRITE) and `packagecenter` (9: 3 READ + 6 WRITE). Each declares `MODULE_INFO` with its API requirements and tool metadata. The README's coverage table and module sections are checked against `MODULE_INFO` and each `settings_schema` by `tests/test_readme.py`: update them in the same PR
 - **Server** (`src/mcp_synology/server/`): `create_server`, the `MCPServer` subclass every tool call goes through, the module registry, config validation, the update check
 - **CLI** (`src/mcp_synology/cli/`): click-based package with `serve`, `setup`, `check` subcommands
 
@@ -46,7 +46,7 @@ Core never imports a module, modules never import each other, and the server rea
 - `docs/specs/architecture.md` — layered architecture, module system, auth strategy chain, session lifecycle, credential storage
 - `docs/specs/project-scaffolding-spec.md` — repo structure, pyproject.toml, CI, testing strategy
 - `docs/specs/config-schema-spec.md` — YAML config structure, validation rules, env var overrides
-- `docs/specs/<module>-module-spec.md` — one per module (`system`, `filestation`, `photos`, `downloadstation`, `storage`, `surveillance`, `containermanager`, `packagecenter`): its tools, parameters and replies, and the DSM behavior behind them
+- `docs/specs/<module>-module-spec.md` — one per module (`system`, `filestation`, `photos`, `downloadstation`, `storage`, `surveillance`, `packages`, `containers`, `containermanager`, `packagecenter`): its tools, parameters and replies, and the DSM behavior behind them
 
 ## Build & Development Commands
 
@@ -100,7 +100,7 @@ A rewritten snapshot or ratchet is reviewed by its diff: a value that goes up ne
 - DSM API errors map to typed exceptions in `core/errors.py`
 - Always include actionable suggestions in error messages
 - Session errors (106/107/119) trigger transparent re-auth with exactly one retry; error 105 (permission denied) is NOT a session issue — never re-auth on 105; and never on `SYNO.API.Auth` itself (login, logout: #402)
-- **Every background task DSM runs for a tool is stopped or cleaned** (`try/finally`), except a File Station or Photos write handed off with a handle. Start one only through `core/task_start.py` `start_task`. The rules and their exceptions are in File Station's `CLAUDE.md`
+- **Every background task DSM runs for a tool is stopped or cleaned** (`try/finally`), except a File Station or Photos write handed off with a handle, and a Package Center install or a container image download, which the NAS finishes on its own (maintainer, 2026-12-31). Start one only through `core/task_start.py` `start_task`. The rules and their exceptions are in File Station's `CLAUDE.md`
 
 ### DSM API
 - **Transport is chosen per call** (maintainer, 2026-10-17); each module spec records its choices. Don't choose or change a call's transport, or remove a version pin, without reading core's `CLAUDE.md`
@@ -125,6 +125,7 @@ A class of bug is fixed once, in one place, with a guard test that keeps it fixe
 | Tool calls in, replies out | `server/protocol.py` `_SynologyServer` | `server/` |
 | Every DSM reply | `core/client/replies.py` `_loads` | `core/` |
 | A certificate the connection doesn't trust | `core/certificate_watch.py` | `core/` |
+| Whether a DSM package is installed and running | `core/packages.py` `package_problem` | `docs/specs/packages-module-spec.md` |
 | Local file names made from NAS text | `core/local_names.py` `shell_safe_name` | `core/` |
 | Credentials in anything the server writes | `core/redaction.py` `redact_secrets`, once per sink | `core/` |
 | A path shown in a reply or error | `core/display.py` `shown`, `shown_local`; lists through `core/formatting.py` `path_list`, one a line | `modules/filestation/` |

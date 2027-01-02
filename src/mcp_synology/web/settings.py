@@ -26,9 +26,9 @@ DEFAULT_PORT = 8767
 
 # Off over HTTP unless HTTP_WITHHELD_TOOLS says otherwise: deleting and restoring (restore can
 # replace a file), the two tools that read or write this machine's files, which in a container
-# are the container's, not the remote client's, deleting Container Manager's containers,
-# projects and images, and changing what software is on the NAS (installing, uninstalling,
-# and adding or removing a package source).
+# are the container's, not the remote client's, everything that deletes in Container Manager
+# (by both modules' tool names, `containermanager`'s and `containers`'), and changing what
+# software is on the NAS (installing, uninstalling, and adding or removing a package source).
 DEFAULT_WITHHELD_TOOLS = frozenset(
     {
         "delete_files",
@@ -38,6 +38,11 @@ DEFAULT_WITHHELD_TOOLS = frozenset(
         "delete_container",
         "delete_project",
         "delete_image",
+        "delete_container_image",
+        "delete_unused_images",
+        "delete_image_registry",
+        "delete_container_network",
+        "delete_container_project",
         "install_package",
         "uninstall_package",
         "add_package_source",

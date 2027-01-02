@@ -21,7 +21,7 @@ from mcp_synology.modules.filestation import metadata, search
 from mcp_synology.modules.filestation.tasks import follow_up, polling
 from mcp_synology.server import create_server
 from mcp_synology.server.errors import certificate_note, with_certificate_failure
-from mcp_synology.server.registry import _MODULE_REGISTRY
+from mcp_synology.server.registry import _MODULE_REGISTRY, FORK_MODULES
 from tests.conftest import make_api_cache, make_test_config
 from tests.modules.filestation.test_registration_state import PATH_CALLS
 from tests.modules.photos.dsm import api_cache
@@ -84,6 +84,45 @@ CALLS: dict[str, dict[str, Any]] = {
     "get_volume": {"volume": "volume_1"},
     "get_disk": {"disk": "sda"},
     "list_snapshots": {},
+    "list_packages": {},
+    "get_package": {"package": "p"},
+    "search_packages": {},
+    "control_container": {"container": "a", "action": "stop"},
+    "delete_container": {"container": "a"},
+    "pull_container_image": {"image": "a"},
+    "delete_container_image": {"image": "a"},
+    "delete_unused_images": {},
+    "export_container_image": {"image": "a", "folder": "/docker"},
+    "import_container_image": {"file": "/docker/a.tar"},
+    "add_image_registry": {"name": "r", "url": "https://r.example.com"},
+    "choose_image_registry": {"registry": "r"},
+    "delete_image_registry": {"registry": "r"},
+    "create_container_network": {"name": "n"},
+    "change_container_network": {"container": "web", "network": "n", "action": "connect"},
+    "delete_container_network": {"network": "n"},
+    "create_container": {"image": "busybox:1", "name": "web"},
+    "edit_container": {"container": "web", "auto_restart": True},
+    "control_compose_project": {"project": "p", "action": "stop"},
+    "delete_container_project": {"project": "p"},
+    "create_container_project": {"name": "p", "folder": "/docker/p"},
+    "edit_container_project": {"project": "p", "compose": "services:"},
+    "build_container_project": {"project": "p"},
+    "control_package": {"package": "a", "action": "stop"},
+    "install_package": {"package": "a"},
+    "update_package": {"package": "a"},
+    "uninstall_package": {"package": "a"},
+    "list_containers": {},
+    "get_container": {"container": "c"},
+    "get_container_log": {"container": "c"},
+    "list_container_events": {},
+    "list_container_images": {},
+    "get_container_image": {"image": "i"},
+    "search_image_registry": {"query": "q"},
+    "list_image_tags": {"image": "i"},
+    "list_image_registries": {},
+    "list_container_networks": {},
+    "list_container_projects": {},
+    "get_container_project": {"project": "p"},
     "share_snapshot": {"action": "create", "share": "s"},
     "delete_snapshots": {"share": "s", "snapshots": ["GMT+00-2026.10.28-15.04.00"]},
     "set_snapshot_schedule": {"share": "s", "enabled": False},
@@ -97,6 +136,9 @@ CALLS: dict[str, dict[str, Any]] = {
     "list_surveillance_logs": {},
     "download_recording": {"recording_id": 1, "dest_folder": "{dir}"},
     "move_camera": {"camera_id": 1, "action": "home"},
+}
+# The same for this fork's modules, which share some names with upstream's.
+FORK_CALLS: dict[str, dict[str, Any]] = {
     "list_containers": {},
     "get_container": {"name": "web"},
     "get_container_logs": {"name": "web"},
@@ -138,6 +180,8 @@ def _client(monkeypatch: pytest.MonkeyPatch) -> DsmClient:
         for m in _MODULE_REGISTRY.values()
         for r in m.MODULE_INFO.required_apis
     }
+    # Not required of any NAS: DSM 7.1 doesn't have it.
+    others["SYNO.Docker.Project"] = others["SYNO.Docker.Container"]
     dsm.apis = ApiCatalog({**others, **make_api_cache(), **api_cache()})
 
     async def get_client(_: object) -> DsmClient:
@@ -162,8 +206,14 @@ def _answer_with(dsm: DsmClient, answer: Callable[[httpx.Request], httpx.Respons
     return sent
 
 
-def _server(folder: Path) -> Client:
-    everything = {name: {"enabled": True, "permission": "write"} for name in _MODULE_REGISTRY}
+def _server(folder: Path, *, forks: bool = False) -> Client:
+    everything: dict[str, Any] = {
+        name: {"enabled": True, "permission": "write"}
+        for name in _MODULE_REGISTRY
+        if name not in (FORK_MODULES.values() if forks else FORK_MODULES)
+    }
+    if not forks:
+        everything["containers"]["settings"] = {"allow_create": True}
     config = make_test_config(
         modules=everything, check_for_updates=False, allowed_local_paths=[str(folder)]
     )
@@ -177,12 +227,20 @@ def _given(value: Any, folder: Path) -> Any:
 
 
 def test_every_tool_has_a_call() -> None:
-    assert set(CALLS) == {t.name for m in _MODULE_REGISTRY.values() for t in m.MODULE_INFO.tools}
+    def names(modules: set[str]) -> set[str]:
+        return {t.name for m in modules for t in _MODULE_REGISTRY[m].MODULE_INFO.tools}
+
+    assert set(CALLS) == names(set(_MODULE_REGISTRY) - set(FORK_MODULES))
+    assert set(FORK_CALLS) == names(set(FORK_MODULES))
 
 
-@pytest.mark.parametrize("tool", CALLS)
+@pytest.mark.parametrize(
+    ("tool", "forks"),
+    [*((t, False) for t in CALLS), *((t, True) for t in FORK_CALLS)],
+    ids=[*CALLS, *(f"fork-{t}" for t in FORK_CALLS)],
+)
 async def test_every_tool_explains_a_changed_certificate(
-    tool: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tool: str, forks: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / "f.jpg").write_bytes(b"x")
     clock = VirtualClock(monkeypatch)
@@ -193,9 +251,10 @@ async def test_every_tool_explains_a_changed_certificate(
     def refuse(_: httpx.Request) -> httpx.Response:
         raise changed_certificate()
 
-    async with dsm, _server(tmp_path) as client:
+    async with dsm, _server(tmp_path, forks=forks) as client:
         sent = _answer_with(dsm, refuse)
-        args = {k: _given(v, tmp_path) for k, v in CALLS[tool].items()}
+        calls = FORK_CALLS if forks else CALLS
+        args = {k: _given(v, tmp_path) for k, v in calls[tool].items()}
         result = await client.call_tool(tool, args)
     assert sent, "the tool refused the call itself, so this tests nothing"
     text = " ".join(getattr(c, "text", "") for c in result.content)

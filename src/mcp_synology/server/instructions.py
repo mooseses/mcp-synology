@@ -10,8 +10,9 @@ from mcp_synology.core.builtin_text import load_instruction
 from mcp_synology.core.config.discovery import _shown_path
 from mcp_synology.core.display import shown_local
 from mcp_synology.core.formatting import path_list
+from mcp_synology.modules import PermissionTier
 from mcp_synology.modules.runtime import module_local_roots
-from mcp_synology.server.registry import _MODULE_REGISTRY, _writes_registered
+from mcp_synology.server.registry import _MODULE_REGISTRY, _writes_registered, other_of_pair
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -84,12 +85,28 @@ def _module_sections(plan: _ModulePlan) -> list[str]:
 
 def _withheld_line(mod_name: str, module: ModuleType, permission: str, allowed: set[str]) -> str:
     """The module's tools this connection doesn't serve, and how to turn them on, or ''."""
-    withheld = [t.name for t in module.MODULE_INFO.tools if t.name not in allowed]
+    withheld = [t for t in module.MODULE_INFO.tools if t.name not in allowed]
     if not withheld:
         return ""
+    names = ", ".join(t.name for t in withheld)
+    switches: dict[str, list[str]] = {}
+    for tool in withheld:
+        if tool.setting:
+            switches.setdefault(tool.setting, []).append(tool.name)
+    if PermissionTier(permission) < PermissionTier.WRITE:
+        also = "".join(
+            f" {' and '.join(tools)} also need{'s' * (len(tools) == 1)} `{switch}: true` under "
+            "its `settings:`."
+            for switch, tools in switches.items()
+        )
+        return (
+            f"{mod_name} is {permission}-only here. Withheld: {names}. To enable them, the user "
+            f"sets `permission: write` for {mod_name} in the mcp-synology config.{also}"
+        )
+    keys = " and ".join(f"`{switch}: true`" for switch in switches)
     return (
-        f"{mod_name} is {permission}-only here. Withheld: {', '.join(withheld)}. To enable "
-        f"them, the user sets `permission: write` for {mod_name} in the mcp-synology config."
+        f"{mod_name} withholds {names} here. To enable them, the user sets {keys} under "
+        f"`settings:` for {mod_name} in the mcp-synology config."
     )
 
 
@@ -169,6 +186,8 @@ def _withheld_tools_notice(
         lines.append(f"- {held}")
     enabled = {name for name, _, _, _ in plan}
     for mod_name in sorted(set(_MODULE_REGISTRY) - enabled):
+        if other_of_pair(mod_name) in enabled:  # the two can't be enabled together
+            continue
         info = _MODULE_REGISTRY[mod_name].MODULE_INFO
         if mod_name in config.modules:
             # Listed but `enabled: false`: adding it again wouldn't help.

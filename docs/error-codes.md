@@ -141,6 +141,11 @@ Common causes:
 - Storage: Storage Manager answers only a DSM administrator, so every storage tool
   refuses any other account (DSM's 105; `USB list` answers 404 instead on DSM 7.2.2 and
   later). Use an administrator connection for the `storage` module.
+- Package Center: `search_packages`, and `list_packages` with `show="updates"`, read
+  Synology's catalog, which DSM gives an administrator account only. So do all of its WRITE
+  tools: DSM lets only an administrator change packages.
+- Container Manager: DSM lets only administrators use it, so every container tool refuses any
+  other account (DSM's 105).
 - Surveillance Station: the account has no Surveillance Station application privilege
   (every call answers 105, and `get_home_mode` DSM's 160), no Surveillance Station
   privilege profile (its profiles are its own, apart from DSM's), or a profile that doesn't
@@ -201,6 +206,7 @@ Common causes:
   API is missing doesn't fail its tool: it's listed under "Not shown" instead.
 - Surveillance Station: the package isn't installed or isn't running (install it from
   Package Center). It can't run on a virtual DSM.
+- The container tools: neither Container Manager nor DSM 7.1's Docker package is installed.
 
 Fix:
 
@@ -233,10 +239,30 @@ not an error; only a required call (`load_info`, `Core.Share list`, the snapshot
 fails with `not_supported`. `list_snapshots` also reports `not_supported` when Snapshot
 Replication doesn't offer the version-2 snapshot list (version 1 lists no snapshots).
 
+`set_snapshot_schedule` also reports `not_supported` when a package that takes the snapshots
+(Snapshot Replication, SAN Manager) isn't installed or running: install or start it in
+Package Center. One that's still starting after the NAS boots only takes waiting, and the
+error is then retryable.
+
 Surveillance Station: `move_camera` reports `not_supported` when the camera can't do what
 was asked (no pan or tilt for a step, no pan for left or right, no tilt for up or down, no
 Home position, no presets), as its PTZ capability says, before anything is sent to it.
 Another camera, or another action, may work: `get_camera` shows what each camera can do.
+
+Containers: `control_container` reports it for starting a paused container, which DSM can't resume
+(a restart starts its program again from the beginning), or stopping one that Docker removes once it
+stops (`--rm`), and it, `delete_container`, `edit_container` and `change_container_network` for a
+container that belongs to a DSM package, which is looked after in Package Center. The tools that
+change a project report it for a package's project.
+
+Package Center: a WRITE tool reports `not_supported` for what Package Center itself wouldn't do
+or needs a person for: stopping or uninstalling a package that belongs to DSM, a package that
+needs its setup pages (MariaDB 10), a beta, or an update of a package Synology's catalog doesn't
+have. The user can do the last three in Package Center.
+
+The container tools report `not_supported` on DSM 7.1 for projects, for `contains` and `stream` in
+`get_container_log`, for `delete_unused_images`, and for an image that has no tag;
+`export_container_image` needs a tag on every version.
 
 File Station: `search_files` refuses a recycle bin, or a folder in one, as `not_supported`
 before searching (#892): DSM's search doesn't search a bin (DSM 7.1.1 on a real NAS answers
@@ -285,6 +311,16 @@ Common causes:
   `valid` field lists the ones that are (`get_disk` takes `sda`, `/dev/sda` or `Drive 1`;
   `get_volume` takes `/volume1` or `volume_1`; `list_snapshots` takes a shared folder's
   name, in any case).
+- For Package Center's `get_package`: no installed package and none in Synology's catalog
+  has that ID or name; `valid` lists close ones. An account that isn't an administrator sees
+  only some of the installed packages and no catalog. When the message says the catalog
+  wasn't searched, the package may exist: fix the reason it gives first. `control_package`,
+  `update_package` and `uninstall_package` look at the installed packages only.
+- For container tools: no container, image, project or network on the NAS has that name; `valid`
+  lists the ones there are. `create_container` also gives it for a folder DSM doesn't find,
+  `create_container_project` and `export_container_image` too, and `pull_container_image` when the registry says there's no such
+  image or tag, or that it needs a login. `import_container_image` gives it for a file that isn't
+  there or holds no image, which DSM doesn't tell apart.
 - For Surveillance Station tools: a camera ID this account doesn't see in
   `list_cameras` (checked before any call: Surveillance Station would answer an
   unknown camera with an empty list or an invented row; `valid` lists the IDs), or
@@ -327,6 +363,10 @@ destination is occupied and the caller did not opt in to overwriting (or, for
 `create_folder`, asked for a new folder with `force_parent=false`, or a file is
 already there).
 
+`create_container_project` gives it when the name or the folder already has a project, or when the
+folder has a compose file and `compose` was given too: leave `compose` out to use that file, or set
+`replace_file` once the user agrees to lose it.
+
 Fix:
 
 - For `upload_file`, `download_file`, copy, and move: pass `overwrite=true` to
@@ -359,6 +399,9 @@ what this section covers (#752).
 Common causes:
 
 - A filename contains a forbidden character: `/ \ : * ? " < > |`.
+- `list_image_tags` was given a name that starts with a registry's address. For Docker Hub, leave
+  out `docker.io/`: `library/hello-world`. DSM lists tags only from the registry chosen in
+  Container Manager.
 - `list_files` was given a file, not a folder: "… is a file, not a folder". Use `get_file_info` for a file, or list its parent folder.
 - `search_files` was given a file as its folder: "… is a file, not a folder". Search the folder that holds it, or use `get_file_info` for the file itself (#517).
 - The `new_name` argument to `rename`, or `upload_file`'s `filename`, contains `/`
@@ -562,7 +605,8 @@ codes, `(DSM error 1100): … (DSM error 416)`, and the second, the cause, is
 what this section covers (#752).
 
 Maps to DSM error 416 (volume full) and 415 (quota exceeded). For
-`download_file`, this also covers local ENOSPC.
+`download_file`, this also covers local ENOSPC. `export_container_image` gives it for
+Container Manager's error 3320, before it writes anything: the message has the size needed.
 
 A copy or move that runs out of space part-way leaves what it already wrote at the
 destination, and DSM doesn't report how much: a copy stopped by a 20 GB quota left
@@ -595,6 +639,20 @@ for a `file_task` or `photo_task` that DSM doesn't answer.
 `create_download` can also time out on the HTTP request itself; DSM may still
 have created the task, so check `list_downloads` before retrying (mcp-synology
 never retries it automatically, to avoid duplicate downloads).
+
+`create_container`, `edit_container`, `control_container`, `delete_container`, the container
+network tools, `pull_container_image` and the other tools that change images report `timeout`
+when the NAS hasn't answered yet. It finishes what it started without the call: look with
+`get_container`, `list_container_networks`, `list_container_images` or, for an export,
+`list_container_events` before trying again: its file is there before it's whole. Creating, editing or
+deleting a project reports it too: look with `get_container_project`. A project's build, start or stop
+that takes longer isn't an error: the reply says it goes on.
+
+Package Center's WRITE tools report `timeout` when DSM doesn't answer a change, or accepts it
+and then doesn't answer when asked how it went. Neither is retryable: look at the package with
+`get_package` first. When `install_package` or `update_package` had already installed a package
+that the other one needs, and DSM stopped answering before the next was started, the error says
+so and is retryable: the same call goes on from there.
 
 ### The client's own timeout
 
@@ -851,6 +909,46 @@ Otherwise:
 **mcp-synology couldn't connect to the NAS, or it called DSM successfully but
 DSM returned an empty payload where data was expected, or DSM answered with an
 HTTP error status, or the answer wasn't a DSM reply at all.**
+
+`search_packages`, and `list_packages` with `show="updates"`, report `unavailable` when the
+NAS couldn't get the package catalog from Synology (DSM error 117), or took too long, and
+has no saved copy of it: check the NAS's internet
+connection and DNS settings, then try again. `list_packages` alone still lists what's
+installed.
+
+The container tools report `unavailable` when Container Manager (Docker on DSM 7.1) isn't running
+or is still starting, and `search_image_registry` and `list_image_tags` when the NAS got no
+answer from the registry: check its internet connection and DNS settings, then try again.
+`list_image_tags` also reports it when DSM couldn't list an image's tags, which it gives no
+reason for. The name may be wrong: the image's page on the registry's website shows that, since
+the registry's search can leave out an image that's there. And DSM can't list the tags of an
+image with more than about 1,000, as nginx and postgres have: the registry's own page shows them.
+For one with fewer, try again in a few minutes. `control_container`, `delete_container`,
+`create_container` and `edit_container` report it too when Docker refused (its reason is in the
+message), the container has to be stopped first, or DSM left out a setting it had accepted (the
+message names it), and `pull_container_image` when a download failed, with the reason Container
+Manager's events give. A registry's download limit (`toomanyrequests`) takes a few hours to pass.
+`search_image_registry` and `list_image_tags` report it when DSM can't use the chosen registry: its
+address may need `https://`, or DSM a login, which the user enters in Container Manager. The
+registry tools report it when DSM refused the change or it doesn't show afterward, and
+`delete_image_registry` when the registry is the chosen one.
+`create_container_network`, `change_container_network` and `delete_container_network` report it
+when Docker refused, or a container still uses the network. `delete_container_image` reports it when
+a container uses the image, and `export_container_image` when DSM says
+the export failed, or no file with the image's name appeared. The project tools report it when a
+build, start, stop or restart failed (the message has the reason and what runs all the same), the
+project is being built, or it has no containers to start or stop.
+
+Package Center's WRITE tools report `unavailable` when nothing was changed because other
+packages need the one named (stop or uninstall those first), a package it needs isn't running,
+the NAS has no volume for it, this DSM version doesn't run the package's version (an update may
+help), or DSM's plan conflicts with, breaks or replaces another package
+or needs one the catalog doesn't have. Also, and then it's retryable, when DSM is still at work
+on the package, when its plan doesn't match the catalog, or when the NAS has only its saved copy
+of the catalog. And when DSM accepted a change, but the installed list doesn't show it
+afterward or couldn't be read ([`timeout`](#timeout) when DSM didn't answer): look before
+trying again. DSM often doesn't say why: Package
+Center may.
 
 `download_recording` also reports an export Surveillance Station says failed on the NAS
 as `unavailable`: retryable the first time, not after another failure (or an empty file)

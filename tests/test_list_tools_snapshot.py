@@ -28,7 +28,7 @@ import pytest
 from mcp.client import Client
 
 from mcp_synology.server import create_server
-from mcp_synology.server.registry import _MODULE_REGISTRY
+from mcp_synology.server.registry import _MODULE_REGISTRY, FORK_MODULES
 from tests.conftest import make_test_config
 from tests.test_hidden_characters import _HIDDEN, _in_ci
 
@@ -101,7 +101,9 @@ def _modules(module: str, tier: str) -> dict[str, Any]:
             name: {"enabled": name == "system", "permission": tier}
             for name in sorted(_MODULE_REGISTRY)
         }
-    names = sorted(_MODULE_REGISTRY) if module in (ALL, SETTINGS) else [module]
+    # This fork's modules can't be enabled beside upstream's: they have cases of their own.
+    every = sorted(set(_MODULE_REGISTRY) - set(FORK_MODULES))
+    names = every if module in (ALL, SETTINGS) else [module]
     served: dict[str, Any] = {name: {"enabled": True, "permission": tier} for name in names}
     if module == SETTINGS:
         for name, settings in CHANGED.items():
@@ -112,6 +114,7 @@ def _modules(module: str, tier: str) -> dict[str, Any]:
 # The module settings the served text depends on. Each module that uses local files has folders
 # of its own, so one shown for another module's tool can't pass.
 CHANGED: dict[str, dict[str, Any]] = {
+    "containers": {"allow_create": True},
     "downloadstation": {"allowed_local_paths": [f"{HOME}/torrents"]},
     "filestation": {
         "allowed_local_paths": [f"{HOME}/files", f"{HOME}/more files"],

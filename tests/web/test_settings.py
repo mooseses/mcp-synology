@@ -26,6 +26,8 @@ def test_deleting_and_changing_software_are_held_back_by_default() -> None:
     assert {
         "delete_files", "restore_from_recycle_bin", "upload_file", "download_file",
         "delete_container", "delete_project", "delete_image",
+        "delete_container_image", "delete_unused_images", "delete_image_registry",
+        "delete_container_network", "delete_container_project",
         "install_package", "uninstall_package", "add_package_source", "delete_package_source",
     } == DEFAULT_WITHHELD_TOOLS  # fmt: skip
 

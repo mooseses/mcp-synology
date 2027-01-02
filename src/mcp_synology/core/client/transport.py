@@ -59,7 +59,11 @@ _URI_PARAMS = frozenset({"uri", "url"})
 
 
 # passphrase: a Photos share link's secret (its URL is /mo/sharing/<passphrase>).
-_SENSITIVE_PARAMS = frozenset({"passwd", "password", "_sid", "device_id", "otp_code", "passphrase"})
+# profile: a container's settings, whose environment variables hold passwords (#268).
+# content: a container project's compose file, which can hold them too.
+_SENSITIVE_PARAMS = frozenset(
+    {"passwd", "password", "_sid", "device_id", "otp_code", "passphrase", "profile", "content"}
+)
 
 
 def _log_safe(
@@ -628,7 +632,9 @@ class Transport:
                 _is_retry=True,
             )
 
-        raise error_from_code(code, api, error.get("errors"))
+        refused = error_from_code(code, api, error.get("errors"))
+        refused.details = error.get("errors")
+        raise refused
 
     async def request_form_post(
         self,
